@@ -46,7 +46,7 @@ static void draw_keys(const input_t *in, int y)
     if (!input_pending(in)) return;
     const char *t = taps[in->last];
     const int n = strlen(t), cell = n > 5 ? 12 : 17, w = n * cell + 1, x0 = (128 - w) / 2;
-    gfx_box(0, y - 1, 128, 16, CLR);
+    gfx_box(0, y - 1, 128, 17, CLR);
     for (int i = 0; i < n; i++) {
         const char s[2] = {t[i], 0};
         const int x = x0 + i * cell;

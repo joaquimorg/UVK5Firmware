@@ -14,6 +14,7 @@
 
 vfo_t    vfo[2];
 uint8_t  rxv, radio_state;
+static uint8_t txv;                     // VFO of the transmission in progress
 bool     radio_monitor, radio_owned;
 int16_t  radio_level = -130;
 uint32_t radio_tx_since, radio_sleeps;
@@ -263,7 +264,7 @@ static void rx_poll(void)
     const uint32_t now = hal_ms();
     if (radio_state == RS_SLEEP) {
         // A glance of 40 ms between naps: hears sooner than long listens and costs less battery.
-        if (now - sleep_at < (cfg.save == 2 ? 500u : 180u)) return;
+        if (now - sleep_at < (cfg.save == 2 ? 500u : 120u)) return;
         bk_gpio(G_RX, true);
         bk_rx_on();
         radio_state = RS_IDLE;
@@ -294,7 +295,7 @@ static void rx_poll(void)
     }
     if (open || msg_receiving() || sq) { quiet_since = now; return; }
     if (seen != NOTHING && now - hop_at < 250) return;                 // something there: give the chip time to decide
-    if (cfg.dual && now - hop_at >= 40 && now - quiet_since >= (heard ? 3000u : 40u)) {
+    if (cfg.dual && !msg_expecting() && now - hop_at >= 40 && now - quiet_since >= (heard ? 3000u : 40u)) {
         heard = false;
         rxv ^= 1;
         rx_program(&vfo[rxv]);
@@ -340,9 +341,11 @@ uint8_t radio_tx_bias(uint32_t f, uint8_t pwr)
     return clampi(v, 0, 255);
 }
 
-uint8_t radio_tx_start(void)
+uint8_t radio_tx_start(void) { return radio_tx_start_on(cfg.cur); }
+
+uint8_t radio_tx_start_on(uint8_t which)
 {
-    const vfo_t *v = &vfo[cfg.cur];
+    const vfo_t *v = &vfo[which];
     const uint32_t f = radio_tx_freq(v);
     if (radio_owned || !radio_freq_ok(f) || !radio_tx_allowed(f)) return TXE_PLAN;
     if (v->mod != MOD_FM) return TXE_MODE;
@@ -350,7 +353,8 @@ uint8_t radio_tx_start(void)
     if (link_writing()) return TXE_PC;
     if (v->busy && radio_state == RS_RX) return TXE_BUSY;
 
-    if (rxv != cfg.cur || radio_state == RS_SLEEP) { rxv = cfg.cur; rx_program(v); }
+    txv = which;
+    if (rxv != which || radio_state == RS_SLEEP) { rxv = which; rx_program(v); }
     audio(v, false);
     hal_fm_mute(true);
     radio_monitor = false;
@@ -433,7 +437,7 @@ void radio_tone(uint16_t hz, uint16_t ms)
 void radio_tx_stop(void)
 {
     if (radio_state != RS_TX) return;
-    const vfo_t *v = &vfo[cfg.cur];
+    const vfo_t *v = &vfo[txv];
     roger_play(cfg.roger, true);
     if (v->tx_type >= CODE_TYPE_DIGITAL) { bk_write(0x52, 0x828F); bk_write(0x51, 0x804A); }
     else { bk_write(0x07, 0x046F); bk_write(0x51, 0x904A); }     // 55 Hz tail mutes the far squelch

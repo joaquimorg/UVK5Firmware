@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.11, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Status: 0.12, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -87,8 +87,9 @@ Text messages over the air, compatible with the UV-KX V1.0 messenger. Between ra
 checksummed, and the receipt says how strongly the other side heard you. While typing, the letters of the key appear
 with the chosen one solid.
 
-MENU sends, Down brings ready-made texts, `*` switches to numbers, F erases, and holding MENU asks who is there. Messages
-from a V1.0 come with little warning, so some may be missed with dual watch or power save on.
+MENU sends, Down brings ready-made texts, `*` switches to numbers, F erases, and holding MENU asks who is there. A
+message is answered on the VFO it came in, so dual watch works too. With *Power save* on *max* some messages from a V1.0
+may be missed, because it gives little warning before them.
 
 ## Keys on the main screen
 
@@ -121,7 +122,7 @@ While transmitting, Side 1 sends a 1750 Hz burst.
 
 ## Install
 
-1. Download `uvkx-fw-0.11.packed.bin` from the [releases](https://github.com/joaquimorg/UVK5Firmware/releases).
+1. Download `uvkx-fw-<version>.packed.bin` from the [releases](https://github.com/joaquimorg/UVK5Firmware/releases).
 2. Back up the EEPROM of your radio, calibration included, and keep the file somewhere safe.
 3. Switch the radio on with PTT held and program the file with [UV-Kx Web tools](https://home.joaquim.org/k5/) or any
    other K5 programmer that takes packed files. Switch it off and on again.
@@ -133,6 +134,7 @@ To go back, program your previous firmware the same way. Channels and settings a
     make                                             # build/uvkx-fw.bin and build/uvkx-fw.packed.bin
     python tests/test_app.py                         # the real application on a virtual radio
     python tests/test_flash.py                       # the programmer
+    python tests/margin.py                           # how much warning a message needs, per mode
     python tools/screens.py                          # draws the pictures on this page
 
     python tools/k5link.py backup backups/eeprom.bin

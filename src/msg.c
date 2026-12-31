@@ -14,7 +14,7 @@ uint8_t msg_unread;
 static uint8_t  rx[MSG_FRAME + 2], rx_n;
 static bool     rx_on;
 static uint32_t wait_at, ack_at;
-static uint8_t  seq, ack_seq, ack_rssi;
+static uint8_t  seq, ack_seq, ack_rssi, ack_vfo;     // answer on the VFO the message came in
 static uint8_t  seen_seq, seen_sum;       // drops repeats of the frame just heard
 
 #define EE_MSG 0x1C60                     // 4 x 40 bytes
@@ -80,14 +80,14 @@ void msg_modem_event(uint16_t ev)
     radio_retune();
 }
 
-static bool send_frame(const uint8_t f[MSG_FRAME])
+static bool send_frame(const uint8_t f[MSG_FRAME], uint8_t which)
 {
-    if (radio_tx_start() != TXE_OK) return false;
+    if (radio_tx_start_on(which) != TXE_OK) return false;
     ui_draw_now();
     hal_delay_ms(700);                                // wakes receivers that are saving power
     const uint16_t r40 = bk_read(0x40), r2b = bk_read(0x2B), r51 = bk_read(0x51);
     bk_write(0x51, 0);
-    bk_write(0x40, (r40 & 0xF000) | (vfo[cfg.cur].bw ? 850 : 1050));
+    bk_write(0x40, (r40 & 0xF000) | (vfo[which].bw ? 850 : 1050));
     bk_write(0x2B, 5);
     modem_common(0, MSG_FRAME);
     bk_write(0x59, R59);
@@ -175,7 +175,7 @@ static bool send_text(const char *text, uint8_t len, const char *shown, uint8_t 
 {
     uint8_t f[MSG_FRAME];
     msg_frame_build(f, text, len, ++seq);
-    if (!send_frame(f)) return false;
+    if (!send_frame(f, cfg.cur)) return false;
     push("", shown, flags | MF_MINE | MF_WAIT);
     wait_at = hal_stamp();
     persist();
@@ -186,6 +186,7 @@ static bool send_text(const char *text, uint8_t len, const char *shown, uint8_t 
 bool msg_send(const char *t) { return *t && send_text(t, strlen(t), t, 0); }
 bool msg_ping(void) { return send_text("\x1b\x1b\x1bPING", 7, "Ping", MF_PING); }
 bool msg_busy(void) { return wait_at || ack_at; }
+bool msg_expecting(void) { return wait_at && hal_ms() - wait_at < 2500; }
 
 static void clean(char *d, const uint8_t *s, int n)
 {
@@ -219,7 +220,7 @@ void msg_frame_in(const uint8_t f[MSG_FRAME])
                 break;
             }
         } else if (!memcmp(f + 5, "PING", 4) && cfg.ack) {
-            ack_seq = f[49]; ack_rssi = rssi; ack_at = hal_stamp();
+            ack_seq = f[49]; ack_rssi = rssi; ack_vfo = rxv; ack_at = hal_stamp();
         }
         return;
     }
@@ -233,7 +234,7 @@ void msg_frame_in(const uint8_t f[MSG_FRAME])
         persist();
         ui_message_arrived();
     }
-    if (cfg.ack) { ack_seq = f[49]; ack_rssi = rssi; ack_at = hal_stamp(); }
+    if (cfg.ack) { ack_seq = f[49]; ack_rssi = rssi; ack_vfo = rxv; ack_at = hal_stamp(); }
 }
 
 void msg_tick(void)
@@ -251,6 +252,6 @@ void msg_tick(void)
         t[7] = ack_seq; t[8] = ack_rssi;
         ack_at = 0;
         msg_frame_build(f, t, 9, ack_seq);
-        send_frame(f);
+        send_frame(f, ack_vfo);
     } else if (ack_at && now - ack_at > 5000) ack_at = 0;
 }

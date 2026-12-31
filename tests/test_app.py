@@ -31,6 +31,7 @@ EE = make_eeprom()
 TMP = tempfile.mkdtemp()
 EEF = os.path.join(TMP, "ee.bin"); open(EEF, "wb").write(EE)
 SHOTS = []
+FAILS = []
 
 def run(script, ee=EEF):
     L = sim.run(script, ee); SHOTS.extend(l for l in L if l.startswith("SHOT")); return L
@@ -164,6 +165,20 @@ def test_whole_frame_arrives_while_the_radio_is_busy():
     for where in ("", "long 9\n", "tap MENU\n", "uart %s\nuart %s\n" % (HELLO, pkt(0x0A03, b"")), "wait 14000\nsig 145.5 -80\nwait 700\n"):
         out = os.path.join(TMP, "whole.bin"); L = run(where + "fsk %s\nwait 3000\nstate\nsave %s\n" % (f, sim.wslpath(out)))
         b = open(out, "rb").read(); assert b[0x1C60:0x1C68] == b"CT9XYZ/3" and b[0x1C68:0x1C85] == b"TWENTY NINE CHARACTERS LONG !", (where[:9], b[0x1C60:0x1C88])
+def test_messages_with_dual_watch_and_power_save():
+    # V1.0 keys up about 200 ms before the sync word, this firmware 800 ms
+    for name, setup, mhz, lead in (("plain", "", "145.5", 200), ("power save", "", "145.5", 200), ("dual watch, this VFO", "long 2\n", "145.5", 200),
+                                   ("dual watch, other VFO", "long 2\n", "433.5", 200), ("other VFO, long lead", "long 2\n", "433.5", 800)):
+        got = good = 0
+        for i in range(16):
+            L = run(setup + "wait %d\nair %s %d %s\nwait 2500\nstate\n" % ((3000 if name == "plain" else 12500) + i * 23, mhz, lead, frame(b"HELLO", b"OLD", v=lead > 500).hex()))
+            got += last(L)["unread"]; good += [l.split("@")[1] for l in L if l.startswith("FSK")] == [str(round(float(mhz) * 1e5))]
+        print("     %-22s %d of 16 received, %d answered where they came from" % (name, got, good))
+        FAILS.append(name) if got < 16 or good < 16 else None
+    assert not FAILS, FAILS
+def test_receipt_is_heard_with_dual_watch_on():
+    L = run("long 2\nwait 4000\nlong 9\ntap DOWN\ntap MENU\nwait 120\nair 145.5 200 %s\nwait 500\nsave %s\n" % (frame(b"\x1b\x1b\x1bRCVD", b"OLD", v=False).hex(), sim.wslpath(os.path.join(TMP, "r.bin"))))
+    assert open(os.path.join(TMP, "r.bin"), "rb").read()[0x1C86] & 2
 def test_corrupt_and_repeated_frames():
     f = bytearray(frame(b"test", b"X1")); f[4] ^= 1
     assert last(run("fsk %s\nwait 1500\nstate\n" % f.hex()))["unread"] == 0

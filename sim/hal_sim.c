@@ -30,6 +30,8 @@ static uint64_t tuned_at;               // the squelch output of the real chip n
 static uint64_t fsk_at, air_at;           // when our last frame started, when the one on the air did
 static int      air_n;
 static uint8_t  air[64];
+static double   air_mhz;                 // 0: delivered no matter what the receiver does
+static uint64_t armed_at;
 static double   nz_lo, nz_hi, nz_db;
 
 typedef struct { double mhz, dbm; int ctcss; uint64_t at; } sig_t;
@@ -65,6 +67,11 @@ static uint16_t raw_rssi(int *ct)
 // collected by the time the frame ends are gone, so the FIFO is dropped with "finished".
 static void air_step(void)
 {
+    // A real frame is only caught by a receiver tuned and awake before the sync word, and until the end.
+    if (air_mhz && air_at && now_us >= air_at) {
+        const bool deaf = fabs(freq / 1e5 - air_mhz) > .006 || !(reg[0x30] & 1) || !(reg[0x59] & 0x1000);
+        if (deaf || tuned_at + 25000 > air_at || armed_at + 10000 > air_at) { air_at = 0; return; }
+    }
     while (air_at && now_us >= air_at + (uint64_t)(air_n + 1) * 13333) {
         const int words = 27;                                        // 54 bytes, the last word is noise
         if (air_n == 0) { irq |= 1 << 1; fifo_n = fifo_r = 0; }
@@ -105,6 +112,7 @@ void bk_write(uint8_t r, uint16_t v)
     now_us += 60;
     reg[r & 127] = v;
     if (r == 0x30 || r == 0x38) tuned_at = now_us;
+    if (r == 0x59 && v & 0x1000) armed_at = now_us;
     if (r == 0x38) freq = (freq & 0xFFFF0000u) | v;
     if (r == 0x39) freq = (freq & 0xFFFF) | (uint32_t)v << 16;
     if (r == 0x07 && !(v >> 13)) ctc_word = v;
@@ -171,7 +179,14 @@ int main(int argc, char **argv)
         else if (sscanf(line, "noise %lf %lf %lf", &nz_lo, &nz_hi, &nz_db) == 3) {}
         else if (!strcmp(line, "nosig")) sig_n = 0;
         else if (sscanf(line, "fsk %1000s", b) == 1) {
-            memset(air, 0, sizeof(air)); unhex(b, air); air_n = 0; air_at = now_us; run(420);
+            memset(air, 0, sizeof(air)); unhex(b, air); air_n = 0; air_mhz = 0; air_at = now_us; run(420);
+        }
+        else if (sscanf(line, "air %lf %d %1000s", &x, &c, b) == 3) {      // carrier now, sync word c ms later
+            sig_n = 0;
+            sig[sig_n++] = (sig_t){x, -80, 0, now_us};
+            memset(air, 0, sizeof(air)); unhex(b, air); air_n = 0; air_mhz = x; air_at = now_us + c * 1000ull;
+            run(c + 400);
+            sig_n = 0;
         }
         else if (sscanf(line, "uart %1000s", b) == 1) { ub_r = 0; ub_w = unhex(b, ub); run(50); }
         else if (sscanf(line, "ee %x %d", (unsigned *)&c, &sig[15].ctcss) == 2) { printf("EE %04x ", c); for (int i = 0; i < sig[15].ctcss; i++) printf("%02x", ee[c + i]); printf("\n"); }
