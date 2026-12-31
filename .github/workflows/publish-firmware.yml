@@ -1,0 +1,53 @@
+name: Publish firmware
+
+# Browsers cannot download release files from GitHub (no CORS headers), so the
+# UV-Kx Web tools read this copy in firmware/<tag>/ instead. They check it
+# against the SHA-256 of the release: run this again, by hand, for a release
+# whose files were replaced.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.11
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-firmware
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Copy the packed firmware
+        run: |
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "Unexpected tag: $TAG" >&2
+            exit 1
+          fi
+          rm -rf "firmware/$TAG"
+          mkdir -p "firmware/$TAG"
+          gh release download "$TAG" --pattern '*.packed.bin' --dir "firmware/$TAG"
+      - name: Commit
+        run: |
+          git add -A firmware
+          if git diff --cached --quiet; then
+            echo "Already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Firmware $TAG for the web tools"
+          git pull --rebase origin main
+          git push origin HEAD:main
