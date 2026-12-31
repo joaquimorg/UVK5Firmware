@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 joaquim.org
+# SPDX-License-Identifier: Apache-2.0
+"""End-to-end tests of the real application code on the simulator.
+python tests/test_app.py"""
+import os, random, re, struct, sys, tempfile
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import sim
+from k5link import crc16, xor
+
+def make_eeprom():
+    e = bytearray(b"\xff" * 8192)
+    def ch(i, f, name, typ=0, code=0, attr=0x25, mod=0):
+        e[i*16:i*16+16] = struct.pack("<IIBBBBBBBB", f, 0, code, code, typ | typ << 4, mod << 4, 1 << 2 | 2, 0, 4, 0)
+        e[0xD60+i] = attr
+        e[0xF50+i*16:0xF50+i*16+16] = name.encode().ljust(16, b"\0")
+    ch(0, 14550000, "CHARLIE"); ch(1, 14560000, "REPEATER", 1, 8); ch(2, 44600625, "PMR-1"); ch(3, 43350000, "UHF")
+    ch(4, 11810000, "LX TWR", mod=1)
+    e[0xE70:0xE78] = bytes([0, 3, 0, 0, 0, 0, 0, 0]); e[0xE80:0xE88] = bytes([0, 0, 0, 3, 0, 0, 0, 0])
+    e[0xEB0:0xEC0] = b"CT1AAA".ljust(16, b"\0")
+    for base in (0x1E00, 0x1E60):
+        for lv in range(10):
+            for r, v in enumerate((60+lv*3, 56+lv*3, 45-lv*2, 50-lv*2, 20-lv, 22-lv)): e[base+r*16+lv] = v
+    for b in range(7): e[0x1ED0+b*16:0x1ED0+b*16+9] = bytes([50]*3+[100]*3+[140]*3)
+    e[0x1F40:0x1F4C] = struct.pack("<6H", 1262, 1755, 1886, 1913, 2070, 2300)
+    e[0x1F80:0x1F85] = bytes([3, 8, 14, 19, 24]); e[0x1F88:0x1F90] = bytes([5, 0, 70, 0, 80, 0, 44, 14])
+    return bytes(e)
+
+EE = make_eeprom()
+TMP = tempfile.mkdtemp()
+EEF = os.path.join(TMP, "ee.bin"); open(EEF, "wb").write(EE)
+SHOTS = []
+
+def run(script, ee=EEF):
+    L = sim.run(script, ee); SHOTS.extend(l for l in L if l.startswith("SHOT")); return L
+def states(L): return [dict(kv.split("=") for kv in l.split()[1:]) for l in L if l.startswith("STATE")]
+def last(L): return {k: int(v) for k, v in states(L)[-1].items()}
+def typ(s): return "".join("tap %s\n" % c for c in s)
+def fsk(L): return [l.split()[1] for l in L if l.startswith("FSK")]
+def frame(text, who, v=True, seq=9):
+    f = (b"MS" + text).ljust(32, b"\0") + who.ljust(16, b"\0") + (bytes([ord("E"), seq]) if v else b"\0\0")
+    return f + (struct.pack("<H", crc16(f)) if v else b"\0\0")
+def pkt(cmd, body): p = struct.pack("<HH", cmd, len(body)) + body; return (b"\xab\xcd" + struct.pack("<H", len(p)) + xor(p + struct.pack("<H", crc16(p))) + b"\xdc\xba").hex()
+def replies(L):
+    b = b"".join(bytes.fromhex(l.split()[1]) for l in L if l.startswith("UART ")); out = []
+    while b[:2] == b"\xab\xcd":
+        n = struct.unpack_from("<H", b, 2)[0]; out.append(xor(b[4:4+n])); b = b[8+n:]
+    return out
+
+# --- receiving -------------------------------------------------------------------------
+def test_first_boot_uses_existing_channels_and_writes_nothing():
+    s = last(run("wait 5000\nstate\n")); assert s["ch"] == 0 and s["rx"] == 14550000 and s["writes"] == 0
+
+def test_squelch_opens_and_closes_and_is_logged():
+    L = run("sig 145.5 -90\nwait 1000\nstate\nnosig\nwait 500\nstate\n"); a, b = states(L)
+    assert a["rs"] == "1" and a["spk"] == "1" and b["rs"] == "0" and b["spk"] == "0" and b["diary"] == "1"
+
+def test_ctcss_gates_audio():
+    s = states(run("tap UP\nsig 145.6 -80\nwait 800\nstate\nnosig\nsig 145.6 -80 885\nwait 800\nstate\n"))
+    assert s[0]["spk"] == "0" and s[1]["spk"] == "1", s
+
+def test_power_save_sleeps_and_still_hears():
+    s = states(run("wait 15000\nstate\nsig 145.5 -90\nwait 700\nstate\n"))
+    assert int(s[0]["sleeps"]) > 3 and s[1]["rs"] == "1"
+
+def test_dual_watch_hears_the_other_vfo():
+    assert last(run("long 2\nsig 433.5 -90\nwait 1500\nstate\n"))["reg"] == 43350000
+
+def test_radar_stops_on_busy_channel_and_menu_long_keeps_it():
+    s = states(run("tap *\nwait 1500\nsig 433.5 -80\nwait 1500\nstate\nshot radar_listen\nlong MENU\nwait 200\nstate\n"))
+    assert s[0]["spk"] == "1" and s[0]["reg"] == "43350000" and s[1]["ch"] == "3" and s[1]["scr"] == "0"
+
+def test_radar_ignores_local_noise_but_hears_through_it():
+    s = states(run("noise 118 146 -88\ntap *\nwait 6000\nstate\nsig 145.6 -60\nwait 1500\nstate\nnosig\nwait 300\nstate\nwait 4000\nstate\n"))
+    assert [x["spk"] for x in s] == ["0", "1", "0", "0"] and s[1]["reg"] == "14560000" and s[0]["diary"] == "0" and s[3]["diary"] == "1", s
+def test_spectrum_finds_the_peak():
+    s = states(run("sig 145.6 -70\nsig 145.525 -95\nsig 145.3 -60\nlong 5\nwait 12000\nshot spectrum\ntap MENU\nwait 500\nstate\nshot spectrum_listen\n"))
+    assert abs(int(s[0]["reg"]) - 14530000) <= 1250 and s[0]["spk"] == "1", s
+
+def test_finder_reads_frequency_and_tone():
+    s = last(run("long 4\nsig 446.00625 -40 885\nwait 4000\nshot finder\ntap MENU\nwait 300\nstate\n"))
+    assert s["rx"] == 44600625 and s["spk"] == 1
+
+# --- palette ------------------------------------------------------------------------------
+def test_palette_frequencies():
+    for q, f in (("1455", 14550000), ("145500", 14550000), ("446006", 44600625), ("43350", 43350000), ("28*5", 2850000),
+                 ("1296*2", 129620000), ("145562", 14556250), ("145600", 14560000), ("145587", 14558750)):
+        s = last(run(typ(q) + "tap MENU\nwait 100\nstate\n")); assert s["rx"] == f and s["scr"] == 0, (q, s["rx"])
+def test_palette_channel_number_and_name():
+    assert last(run(typ("4") + "tap MENU\nwait 100\nstate\n"))["ch"] == 3
+    assert last(run(typ("242") + "tap MENU\nwait 100\nstate\n"))["ch"] == 0     # CHA...
+def test_palette_setting_by_name_and_persistence():
+    out = os.path.join(TMP, "p.bin").replace("\\", "/")
+    L = run(typ("778") + "shot find_778\ntap MENU\ntap DOWN\nshot find_edit\ntap MENU\ntap EXIT\ntap EXIT\ntap EXIT\ntap EXIT\nwait 3000\nstate\nsave %s\n" % sim.wslpath(out))
+    assert last(L)["foreign"] == 0
+    b = open(out, "rb").read(); assert b[0x1C00:0x1C02] == b"ES" and b[0x1C03] == 4
+    assert b[:0x1C00] == EE[:0x1C00] and b[0x1D00:] == EE[0x1D00:]
+    assert last(run("wait 100\nstate\n", out))["rx"] == 14550000
+
+# --- choosing values --------------------------------------------------------------------------
+def test_picker_sets_a_tone_and_cancel_keeps_the_old_one():
+    go = typ("79866") + "tap MENU\n"                                        # "RX tone"
+    L = run("tap UP\ntap UP\n" + go + "tap 8\ntap 8\ntap 8\nshot pick\ntap EXIT\ntap EXIT\n" + "tap EXIT\n"*5 + "sig 446.00625 -70\nwait 700\nstate\n")
+    assert last(L)["spk"] == 1
+    L = run("tap UP\ntap UP\n" + go + "tap 8\ntap 8\ntap 8\ntap MENU\n" + "tap EXIT\n"*6 + "sig 446.00625 -70\nwait 700\nstate\nnosig\nsig 446.00625 -70 885\nwait 700\nstate\n")
+    assert [s["spk"] for s in states(L)] == ["0", "1"], states(L)            # tenth tone is 88.5 Hz
+def test_typed_offset():
+    L = run(typ("14575") + "tap MENU\n" + typ("6337") + "tap DOWN\ntap MENU\n" + "tap 6\ntap 0\ntap 0\nshot offset\ntap MENU\n" + "tap EXIT\n"*4 + typ("6337") + "tap MENU\ntap DOWN\ntap DOWN\ntap MENU\n" + "tap EXIT\n"*4 + "wait 100\nshot repeater\nstate\n")
+    s = last(L); assert s["rx"] == 14575000 and s["tx"] == 14515000, s
+def test_every_setting_opens_and_every_choice_can_be_reached():
+    s = "tap MENU\ntap *\ntap *\n"
+    for i in range(28): s += "tap MENU\n" + ("tap UP\n" if i % 2 else "tap DOWN\n" * 3) + "shot set%d\ntap EXIT\ntap DOWN\n" % i
+    L = run(s + "state\n"); assert last(L)["scr"] == 1 and last(L)["writes"] == 0
+    del SHOTS[-28:]; sim.sheet([l for l in L if l.startswith("SHOT")], os.path.join(ROOT, "build", "settings.png"), 6, 2)
+
+# --- transmitting ----------------------------------------------------------------------------
+def test_ptt_transmits_only_inside_the_band_plan():
+    L = run("ptt 1\nwait 1500\nshot tx\nstate\nptt 0\nwait 600\nstate\n"); s = states(L)
+    assert s[0]["rs"] == "2" and int(s[0]["pa"]) > 0 and s[1]["rs"] == "0" and s[1]["pa"] == "0"
+    for q in ("446006", "162400", "1181", "1465", "460", "2225"):
+        L = run(typ(q) + "tap MENU\nptt 1\nwait 500\nshot tx_%s\nstate\nptt 0\n" % q); assert last(L)["rs"] != 2 and not any(l.startswith("PA") for l in L), q
+def test_time_limit_ends_transmission():
+    s = states(run("ptt 1\nwait 125000\nstate\nptt 0\nwait 100\nstate\n")); assert s[0]["rs"] != "2" and s[0]["pa"] == "0"
+def test_ptt_in_a_sweep_never_transmits():
+    for app in ("long 5", "long 7", "long 4"):
+        L = run(app + "\nwait 500\nptt 1\nwait 300\nstate\nptt 0\n"); assert last(L)["pa"] == 0 and last(L)["scr"] == 0
+
+# --- messages -----------------------------------------------------------------------------------
+def test_conversation_between_two_radios():
+    A = run("long 9\ntap DOWN\ntap DOWN\ntap MENU\nwait 200\nshot msg_sent\n"); sent = fsk(A); assert len(sent) == 1 and len(sent[0]) == 104
+    assert [int(l.split()[1]) < 50 for l in A if l.startswith("TURN")] == [True], "must be receiving before V1.0 answers"
+    B = run("sig 145.5 -84\nfsk %s\nnosig\nwait 200\nshot msg_new\nlong 9\nwait 1500\nshot msg_received\nstate\n" % sent[0]); ack = fsk(B)
+    assert len(ack) == 1, ack
+    assert bytes.fromhex(ack[0])[2:9] == b"\x1b\x1b\x1bRCVD" and bytes.fromhex(ack[0])[10] in range(80, 90), ack
+    C = run("long 9\ntap DOWN\ntap DOWN\ntap MENU\nwait 500\nfsk %s\nwait 200\nshot msg_receipt\nsave %s\n" % (ack[0], sim.wslpath(os.path.join(TMP, "c.bin"))))
+    b = open(os.path.join(TMP, "c.bin"), "rb").read(); assert b[0x1C60:0x1C66] == b"CT1AAA" and b[0x1C68:0x1C71] == b"ON MY WAY" and b[0x1C86] & 2
+def test_v1_messenger_interoperates():
+    L = run("fsk %s\nwait 1500\nstate\n" % frame(b"HI FROM V1", b"LX9OLD", v=False).hex()); f = bytes.fromhex(fsk(L)[0])
+    assert last(L)["unread"] == 1 and f[:9] == b"MS\x1b\x1b\x1bRCVD" and f[31] == 0 and f[32:38] == b"CT1AAA"
+def test_whole_frame_arrives_while_the_radio_is_busy():
+    f = frame(b"TWENTY NINE CHARACTERS LONG !", b"CT9XYZ/3", v=False).hex()
+    for where in ("", "long 9\n", "tap MENU\n", "uart %s\nuart %s\n" % (HELLO, pkt(0x0A03, b"")), "wait 14000\nsig 145.5 -80\nwait 700\n"):
+        out = os.path.join(TMP, "whole.bin"); L = run(where + "fsk %s\nwait 3000\nstate\nsave %s\n" % (f, sim.wslpath(out)))
+        b = open(out, "rb").read(); assert b[0x1C60:0x1C68] == b"CT9XYZ/3" and b[0x1C68:0x1C85] == b"TWENTY NINE CHARACTERS LONG !", (where[:9], b[0x1C60:0x1C88])
+def test_corrupt_and_repeated_frames():
+    f = bytearray(frame(b"test", b"X1")); f[4] ^= 1
+    assert last(run("fsk %s\nwait 1500\nstate\n" % f.hex()))["unread"] == 0
+    g = frame(b"test", b"X1").hex(); L = run("fsk %s\nwait 3000\nfsk %s\nwait 3000\nstate\n" % (g, g)); assert last(L)["unread"] == 1 and len(fsk(L)) == 2
+def test_ping_is_answered_quietly():
+    L = run("fsk %s\nwait 1500\nstate\n" % frame(b"\x1b\x1b\x1bPING", b"X1").hex()); assert last(L)["unread"] == 0 and len(fsk(L)) == 1
+def test_no_automatic_answer_outside_the_band_plan():
+    L = run(typ("446006") + "tap MENU\nfsk %s\nwait 3000\nstate\n" % frame(b"hi", b"X1").hex()); assert last(L)["unread"] == 1 and not fsk(L)
+
+# --- PC link --------------------------------------------------------------------------------------
+HELLO = pkt(0x0514, b"\x01\0\0\0")
+def test_link_hello_read_write_and_calibration_guard():
+    L = run("uart %s\nuart %s\n" % (HELLO, pkt(0x051B, struct.pack("<HBBI", 0xF50, 16, 0, 1)))); r = replies(L)
+    assert r[0][4:11] == b"EARSHOT" and r[1][8:15] == b"CHARLIE"
+    w = lambda a: pkt(0x051D, struct.pack("<HBBI", a, 8, 1, 1) + b"ABCDEFGH")
+    out = sim.wslpath(os.path.join(TMP, "w.bin"))
+    r = replies(run("uart %s\nuart %s\nuart %s\nsave %s\n" % (HELLO, w(0xF50), w(0x1E00), out))); b = open(os.path.join(TMP, "w.bin"), "rb").read()
+    assert len(r) == 2 and b[0xF50:0xF58] == b"ABCDEFGH" and b[0x1E00:] == EE[0x1E00:]
+    run("uart %s\nuart %s\nuart %s\nsave %s\n" % (HELLO, pkt(0x0B10, struct.pack("<I", 0x4C414321)), w(0x1E00), out)); assert open(os.path.join(TMP, "w.bin"), "rb").read()[0x1E00:0x1E08] == b"ABCDEFGH"
+def test_link_remote_keys_even_when_press_and_release_arrive_together():
+    k = lambda key, f: pkt(0x0B01, bytes([key, f]))
+    assert last(run("uart %s\nuart %s%s\nwait 100\nstate\n" % (HELLO, k(11, 1), k(11, 0))))["ch"] == 1
+def test_link_survives_garbage():
+    rnd = random.Random(3); s = "".join("uart %s\n" % bytes(rnd.choice([0xAB, 0xCD, 0xDC, 0xBA, 0, 4, 255, rnd.randrange(256)]) for _ in range(200)).hex() for _ in range(40))
+    assert replies(run(s + "wait 100\nuart %s\n" % HELLO + "uart %s\n" % HELLO))
+
+def test_link_upload_reloads_only_when_finished():
+    w = pkt(0x051D, struct.pack("<HBBI", 0xF50, 8, 1, 1) + b"NEW NAME")
+    s = states(run("uart %s\nuart %s\nptt 1\nwait 100\nstate\nptt 0\nwait 3500\nptt 1\nwait 200\nstate\nshot after_pc\nptt 0\n" % (HELLO, w)))
+    assert s[0]["pa"] == "0" and s[1]["pa"] != "0", s
+
+# --- robustness -------------------------------------------------------------------------------------
+def test_save_and_rename_channel():
+    L = run(typ("14525") + "tap MENU\ntap MENU\n" + "tap DOWN\n"*7 + "shot find_actions\ntap MENU\n" + "tap 2\nwait 1000\ntap 3\nshot save\ntap MENU\nwait 3000\nstate\n")
+    s = last(L); assert s["ch"] == 5 and s["rx"] == 14525000, s
+def test_random_keys_never_break_anything():
+    keys = [str(i) for i in range(10)] + ["MENU", "UP", "DOWN", "EXIT", "*", "F", "SIDE1", "SIDE2"]
+    for seed in range(6):
+        r = random.Random(seed); s = "sig 145.5 -80\nsig 446.00625 -60\n"
+        for i in range(1500):
+            s += "%s %s\n" % ("long" if r.random() < .15 else "tap", r.choice(keys))
+            if r.random() < .04: s += "ptt 1\nwait %d\nptt 0\n" % r.randrange(50, 600)
+            if r.random() < .03: s += "nosig\n" if r.random() < .5 else "sig %.3f -70\n" % r.uniform(144, 146) if s.count("\nsig") < 12 else ""
+        out = os.path.join(TMP, "f%d.bin" % seed); L = run(s + "ptt 0\nwait 4000\nstate\nsave %s\n" % sim.wslpath(out))
+        assert last(L)["illegal"] == 0 and last(L)["pa"] == 0; b = open(out, "rb").read(); assert b[0x1D00:] == EE[0x1D00:] and b[0xE00:0xF50] == EE[0xE00:0xF50]
+
+if __name__ == "__main__":
+    sim.build(); bad = 0; want = sys.argv[1:]
+    for n, f in list(globals().items()):
+        if n.startswith("test_") and (not want or any(w in n for w in want)):
+            try: f(); print("ok  ", n[5:].replace("_", " "))
+            except (Exception, SystemExit) as e: bad += 1; print("FAIL", n[5:].replace("_", " "), "|", type(e).__name__, str(e)[:300])
+    sim.sheet(SHOTS, os.path.join(ROOT, "build", "tests.png")); print("failed:", bad); sys.exit(bad != 0)

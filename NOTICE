@@ -1,0 +1,21 @@
+EARSHOT, firmware for the Quansheng UV-K5
+Copyright (c) 2026 joaquim.org
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This product includes work from the open UV-K5 firmware lineage, also under the
+Apache License 2.0:
+
+  DualTachyon        https://github.com/DualTachyon/uv-k5-firmware
+                     Hardware drivers and register definitions (src/hw, src/bsp, src/dcs.c).
+                     Copyright 2023 Dual Tachyon
+  OneOfEleven        AM gain findings and BK4819 documentation
+  fagci              Spectrum measurement technique
+  egzumer, F4HWN     BK4819 and power settings
+  joaquimorg/UV-KX-firmware   Messenger air format, display mirror and remote control protocol
+
+CMSIS (src/cmsis): Copyright (c) 2009-2023 Arm Limited. Apache License 2.0.
+
+Fonts
+  Tiny5 (tools/fonts/font_tiny5.bdf) by Gissio, CC0 1.0. Its digits are replaced.
+  Earshot 7 (tools/fonts/earshot7.txt) and the frequency digits: drawn for this project.

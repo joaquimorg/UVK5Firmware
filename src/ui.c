@@ -1,0 +1,205 @@
+// Copyright (c) 2026 joaquim.org
+// SPDX-License-Identifier: Apache-2.0
+#include "ui.h"
+#include "battery.h"
+#include "link.h"
+#include "msg.h"
+#include "radio.h"
+#include "store.h"
+#include "util.h"
+#include "version.h"
+
+static const screen_t *cur = &scr_home;
+static bool     dirty = true, lit;
+static uint32_t drawn_at, toast_until, light_at;
+static const char *toast;
+
+heard_t diary[DIARY_N];
+uint8_t diary_n;
+
+void ui_redraw(void) { dirty = true; }
+
+void ui_light(void)
+{
+    light_at = hal_ms();
+    if (!lit && cfg.light) { lit = true; hal_backlight(cfg.bright); }
+}
+
+static void light_tick(void)
+{
+    static const uint8_t secs[6] = {0, 5, 10, 20, 60, 0};
+    if (lit && (cfg.light == 0 || (cfg.light < 5 && hal_ms() - light_at > secs[cfg.light] * 1000u))) {
+        lit = false;
+        hal_backlight(0);
+    }
+}
+
+void ui_toast(const char *s) { toast = s; toast_until = hal_ms() + 1400; dirty = true; }
+
+void ui_go(const screen_t *s)
+{
+    if (s == cur) return;
+    if (cur->leave) cur->leave();
+    cur = s;
+    if (s->enter) s->enter();
+    dirty = true;
+}
+
+uint8_t ui_screen_id(void)
+{
+    static const screen_t *const all[] = {&scr_home, &scr_palette, &scr_spectrum, &scr_radar, &scr_msg, &scr_diary, &scr_find, &scr_fm, &scr_edit, &scr_about, &scr_pick};
+    for (unsigned i = 0; i < N_OF(all); i++) if (all[i] == cur) return i;
+    return 0;
+}
+
+char *s_smeter(char *p, int16_t d)
+{
+    // IARU region 1 above 30 MHz: S9 = -93 dBm, 6 dB per unit
+    if (d >= -93) {
+        p = s_str(p, "S9");
+        const int over = (d + 93) / 10 * 10;
+        if (over) { *p++ = '+'; p = s_int(p, over); }
+        return p;
+    }
+    const int s = 9 - (-93 - d + 5) / 6;
+    *p++ = 'S';
+    return s_int(p, s < 0 ? 0 : s);
+}
+
+void ui_status(const char *title)
+{
+    char b[16];
+    const int w = gfx_small_width(title);
+    gfx_small(2, 1, title);
+    gfx_box(0, 0, w + 4, 7, XOR);
+    int x = 127;
+    const uint8_t pc = battery_percent();
+    gfx_box(x - 12, 1, 12, 5, SET);
+    gfx_box(x - 11, 2, 10, 3, CLR);
+    gfx_box(x - 11, 2, (pc * 10 + 50) / 100, 3, SET);
+    gfx_box(x, 2, 1, 3, SET);
+    x -= 15;
+    s_int(b, pc);
+    if (battery_charging()) s_str(b, "+");
+    gfx_small_right(x, 1, b);
+    x -= gfx_small_width(b) + 4;
+    if (msg_unread) {                                   // envelope
+        gfx_box(x - 8, 1, 9, 5, SET);
+        gfx_px(x - 7, 2, CLR); gfx_px(x - 6, 3, CLR); gfx_px(x - 5, 3, CLR); gfx_px(x - 4, 4, CLR);
+        gfx_px(x - 3, 3, CLR); gfx_px(x - 2, 3, CLR); gfx_px(x - 1, 2, CLR);
+        x -= 12;
+    }
+    if (cfg.lock) { gfx_box(x - 4, 3, 5, 3, SET); gfx_box(x - 3, 1, 3, 1, SET); gfx_px(x - 3, 2, SET); gfx_px(x - 1, 2, SET); x -= 8; }
+    if (link_active()) { gfx_small_right(x, 1, "PC"); x -= gfx_small_width("PC") + 4; }
+    if (cfg.dual) { gfx_small_right(x, 1, "A+B"); x -= gfx_small_width("A+B") + 4; }
+}
+
+static void draw(void)
+{
+    dirty = false;
+    drawn_at = hal_ms();
+    gfx_clear();
+    cur->draw();
+    if (toast) {
+        const int w = gfx_width(toast) + 12, x = (128 - w) / 2;
+        gfx_box(x - 1, 23, w + 2, 17, CLR);
+        gfx_box(x, 24, w, 15, SET);
+        gfx_box(x + 1, 25, w - 2, 13, CLR);
+        gfx_text(x + 6, 27, toast);
+    }
+    hal_lcd(fb);
+    link_mirror(fb);
+}
+void ui_draw_now(void) { draw(); }
+
+void ui_message_arrived(void)
+{
+    ui_light();
+    dirty = true;
+    if (cur == &scr_msg) msg_unread = 0; else ui_toast("New message");
+    if (cfg.beep) { radio_beep(880, 80); radio_beep(1320, 120); }
+}
+
+void diary_feed(uint32_t f, uint8_t ch, int16_t dbm, bool open)
+{
+    static bool was;
+    static uint32_t since;
+    const uint32_t now = hal_ms();
+    if (open && (!was || diary[0].f != f)) {
+        int i = 0;
+        while (i < diary_n && !(diary[i].f == f && now - diary[i].at < 60000)) i++;   // same conversation
+        heard_t h = {f, now, 0, dbm, ch};
+        if (i < diary_n) { h.dur = diary[i].dur; h.peak = diary[i].peak; }
+        else if (diary_n < DIARY_N) diary_n++;
+        else i = DIARY_N - 1;
+        memmove(&diary[1], &diary[0], i * sizeof(heard_t));
+        diary[0] = h;
+        since = now;
+    }
+    if (open) {
+        diary[0].at = now;
+        diary[0].dur += now - since;
+        since = now;
+        if (dbm > diary[0].peak) diary[0].peak = dbm;
+    }
+    was = open;
+}
+
+static void ptt_edge(bool on)
+{
+    static const char *const why[] = {"", "TX not allowed", "TX is FM only", "Low battery", "Channel busy", "PC is writing"};
+    ui_light();
+    if (!on) { radio_tx_stop(); dirty = true; return; }
+    if (radio_owned) { ui_go(&scr_home); return; }        // leave the sweep first, transmit on the next press
+    const uint8_t e = radio_tx_start();
+    if (e) ui_toast(why[e]);
+    if (cur != &scr_msg) ui_go(&scr_home);
+    dirty = true;
+}
+
+void ui_init(void)
+{
+    msg_init();
+    ui_light();
+    gfx_scaled((128 - 2 * gfx_width(NAME)) / 2, 14, NAME, 2);
+    gfx_center(36, VERSION_NUMBER);
+    gfx_center(52, COPYRIGHT);
+    hal_lcd(fb);
+    hal_delay_ms(1200);
+}
+
+void ui_tick(void)
+{
+    static bool ptt;
+    static uint32_t bat_at, feed_at;
+    uint8_t k, ev;
+    const uint32_t now = hal_ms();
+
+    if (keys_ptt() != ptt) { ptt = !ptt; ptt_edge(ptt); }
+    while (keys_next(&k, &ev)) {
+        const bool dark = !lit && cfg.light;
+        ui_light();
+        radio_wake();
+        dirty = true;
+        if (cfg.lock && !(k == K_F && ev == EV_LONG)) { if (ev == EV_TAP) ui_toast("Hold F to unlock"); continue; }
+        if (k == K_F && ev == EV_LONG && (cur == &scr_home || cfg.lock)) {
+            cfg.lock ^= 1;
+            ui_toast(cfg.lock ? "Keys locked" : "Unlocked");
+            store_dirty();
+            continue;
+        }
+        if (radio_state == RS_TX) { if (k == K_SIDE1 && ev == EV_TAP) radio_tone(1750, 500); continue; }
+        (void)dark;
+        cur->key(k, ev);
+    }
+    if (cur->tick) cur->tick();
+    if (!radio_owned && now - feed_at >= 100) {
+        feed_at = now;
+        diary_feed(radio_rx_freq(&vfo[rxv]), vfo[rxv].ch, radio_level, radio_state == RS_RX && !radio_monitor);
+    }
+    if (radio_state == RS_RX && !radio_monitor) ui_light();
+    if (now - bat_at >= 500) { bat_at = now; battery_tick(); dirty = true; }
+    if (toast && (int32_t)(now - toast_until) > 0) { toast = 0; dirty = true; }
+    light_tick();
+    if (dirty && now - drawn_at >= 40) draw();
+}

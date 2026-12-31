@@ -1,0 +1,509 @@
+// Copyright (c) 2026 joaquim.org
+// Portions Copyright (c) 2023 Dual Tachyon and the UV-K5 open firmware contributors, see NOTICE
+// SPDX-License-Identifier: Apache-2.0
+// Radio core for the BK4819. Register recipes follow the open firmware lineage
+// (DualTachyon, OneOfEleven, fagci, egzumer, F4HWN); the state machine is new.
+#include "radio.h"
+#include "battery.h"
+#include "dcs.h"
+#include "hal.h"
+#include "link.h"
+#include "msg.h"
+#include "util.h"
+
+vfo_t    vfo[2];
+uint8_t  rxv, radio_state;
+bool     radio_monitor, radio_owned;
+int16_t  radio_level = -130;
+uint32_t radio_tx_since, radio_sleeps;
+
+static uint16_t gpio_out;
+static uint8_t  sql_tab[2][6];     // [vhf][open rssi, close rssi, open noise, close noise, close glitch, open glitch]
+static uint8_t  af_vol = 58, af_dac = 14, mic_gain[5];
+static uint32_t quiet_since, hop_at, sleep_at;
+static bool     tail, heard;       // heard: stay on a VFO for a while after it was active
+static uint8_t  am_idx;
+
+enum { G_RX = 0, G_PA = 1, G_UHF = 3, G_VHF = 4, G_RED = 5, G_GREEN = 6 };
+enum { AF_MUTE = 0, AF_FM = 1, AF_BEEP = 3, AF_USB = 5, AF_AM = 7 };
+
+static const uint32_t band_lo[7] = {1800000, 10800000, 13700000, 17400000, 35000000, 40000000, 47000000};
+static const int8_t   band_corr[7] = {-15, -25, -20, -4, -7, -6, -1};
+#define F_TOP 130000000u
+
+uint8_t radio_band(uint32_t f) { int b = 6; while (b && f < band_lo[b]) b--; return b; }
+bool radio_freq_ok(uint32_t f) { return (f >= 1800000 && f < 63000000) || (f >= 84000000 && f <= F_TOP); }
+int16_t radio_dbm(uint32_t f) { return (int16_t)(bk_read(0x67) & 0x1FF) / 2 - 160 + band_corr[radio_band(f)]; }
+
+uint32_t radio_rx_freq(const vfo_t *v)
+{
+    if (!v->rev || !v->dir) return v->rx;
+    return v->dir == 1 ? v->rx + v->offset : v->rx - v->offset;
+}
+uint32_t radio_tx_freq(const vfo_t *v)
+{
+    if (v->rev || !v->dir) return v->rx;
+    return v->dir == 1 ? v->rx + v->offset : v->rx - v->offset;
+}
+
+static bool is_pmr(uint32_t f) { return f >= 44600000 && f <= 44620000; }
+
+bool radio_tx_allowed(uint32_t f)
+{
+    const bool ham = (f >= 14400000 && f < 14600000) || (f >= 43000000 && f < 44000000);
+    switch (cfg.txplan) {
+        case TXP_HAM:     return ham;
+        case TXP_HAM_PMR: return ham || is_pmr(f);
+        case TXP_PMR:     return is_pmr(f);
+        default:          return false;
+    }
+}
+
+// --- chip helpers -----------------------------------------------------------
+
+static void bk_gpio(uint8_t pin, bool on)
+{
+    const uint16_t b = 0x40u >> pin;
+    gpio_out = on ? gpio_out | b : gpio_out & ~b;
+    bk_write(0x33, gpio_out);
+}
+static void bk_freq(uint32_t f) { bk_write(0x38, f); bk_write(0x39, f >> 16); }
+static void bk_af(uint8_t af) { bk_write(0x47, 6u << 12 | af << 8 | 1u << 6); }
+static void bk_path(uint32_t f) { bk_gpio(G_VHF, f < 28000000); bk_gpio(G_UHF, f >= 28000000); }
+static void bk_pa(uint8_t bias, uint32_t f) { bk_write(0x36, bias << 8 | 1u << 7 | (f < 28000000 ? 0x08 : 0x22)); }
+static void bk_rx_on(void) { bk_write(0x37, 0x1F0F); bk_write(0x30, 0); bk_write(0x30, 0xBFF1); }
+static uint16_t tone_word(uint16_t hz) { return (hz * 1353245u + 65536u) >> 17; }
+
+static void bk_agc(bool am)
+{
+    bk_write(0x7E, (bk_read(0x7E) & 0x0FFF) | (am ? 0xB000 : 0x3000));   // AM: fixed index 3, driven by am_agc()
+    bk_write(0x13, 0x03FF);
+    bk_write(0x12, 0x039C);
+    bk_write(0x11, 0x0273);
+    bk_write(0x10, 0x0231);
+    bk_write(0x14, 0x0019);
+    bk_write(0x49, 84u << 7 | 56);
+    bk_write(0x7B, 0x8420);
+    am_idx = 0;
+}
+
+// Coarse RF gain ladder for AM: the demodulator distorts above about -89 dBm,
+// a finding by OneOfEleven. Gains are {REG_13 value, attenuation in dB}.
+static const struct { uint16_t reg; uint8_t att; } am_gain[] = {
+    {0x03FF, 0}, {0x03BF, 4}, {0x037F, 9}, {0x035F, 14}, {0x02FF, 19}, {0x01FF, 24}, {0x00FF, 28}, {0x00BF, 32},
+    {0x007F, 37}, {0x005F, 42}, {0x003F, 47}, {0x001F, 52}, {0x001D, 58}, {0x000D, 64}, {0x0013, 70}, {0x0012, 76},
+};
+static void am_agc(void)
+{
+    static uint8_t hold;
+    const int16_t d = (bk_read(0x67) & 0x1FF) / 2 - 160;     // at the demodulator
+    uint8_t i = am_idx;
+    if (hold) hold--;
+    if (d > -89 && i + 1u < N_OF(am_gain)) { i += d > -79 && i + 2u < N_OF(am_gain) ? 2 : 1; hold = 30; }
+    else if (d > -96) hold = 30;
+    else if (!hold && i) i--;
+    if (i != am_idx) { am_idx = i; bk_write(0x13, am_gain[i].reg); }
+}
+
+void radio_squelch_reload(void)
+{
+    for (int vhf = 0; vhf < 2; vhf++) {
+        uint8_t *t = sql_tab[vhf];
+        if (!cfg.squelch) { t[0] = t[1] = 0; t[2] = t[3] = 127; t[4] = t[5] = 255; continue; }
+        for (int i = 0; i < 6; i++) hal_ee_read((vhf ? 0x1E60 : 0x1E00) + i * 16 + cfg.squelch, &t[i], 1);
+        // A quarter more sensitive than the factory tables. Doubling them, as is common,
+        // opens on plain noise: measured idle noise is 72-80 and glitch 28-71, while the
+        // doubled VHF level 1 limits are 100 and 60.
+        t[0] /= 2;
+        t[2] = clampi(t[2] * 5 / 4, 0, 68);
+        t[5] = t[5] * 5 / 4;
+        if (t[1] >= t[0] && t[0] >= 2) t[1] = t[0] - 2;
+        if (t[3] <= t[2]) t[3] = clampi(t[2] + 2, 0, 127);
+        if (t[4] <= t[5]) t[4] = clampi(t[5] + 2, 0, 255);
+    }
+}
+
+static void rx_program(const vfo_t *v)
+{
+    const uint32_t f = radio_rx_freq(v);
+    hal_speaker(false);
+    bk_gpio(G_GREEN, false);
+    bk_gpio(G_RED, false);
+    bk_pa(0, 0);
+    bk_gpio(G_PA, false);
+    bk_write(0x43, v->bw ? 0x3648 : 0x3628);
+    bk_write(0x3F, 0);
+    bk_write(0x02, 0);
+    bk_write(0x7D, 0xE940 | (mic_gain[cfg.mic] & 0x1F));
+    bk_freq(f);
+    const uint8_t *t = sql_tab[radio_band(f) < 3];
+    bk_write(0x70, 0);
+    bk_write(0x4D, 0xA000 | t[4]);
+    bk_write(0x4E, 1u << 14 | 5u << 11 | 6u << 9 | t[5]);
+    bk_write(0x4F, t[3] << 8 | t[2]);
+    bk_write(0x78, t[0] << 8 | t[1]);
+    bk_af(AF_MUTE);
+    bk_rx_on();
+    bk_path(f);
+    bk_gpio(G_RX, true);
+    bk_write(0x48, 11u << 12 | af_vol << 4 | af_dac);
+    if (v->mod == MOD_FM && v->rx_type == CODE_TYPE_CONTINUOUS_TONE) {
+        bk_write(0x51, 0x904A);
+        bk_write(0x07, (CTCSS_Options[v->rx_code] * 206488u + 50000u) / 100000u);
+    } else if (v->mod == MOD_FM && v->rx_type) {
+        const uint32_t w = DCS_GetGolayCodeWord(v->rx_type, v->rx_code);
+        bk_write(0x51, 0x8033);
+        bk_write(0x07, 2775);
+        bk_write(0x08, w & 0xFFF);
+        bk_write(0x08, 0x8000 | (w >> 12 & 0xFFF));
+    } else {
+        bk_write(0x51, 0x904A);
+        bk_write(0x07, (550 * 206488u + 50000u) / 100000u);
+    }
+    if (v->rx_type != CODE_TYPE_DIGITAL && v->rx_type != CODE_TYPE_REVERSE_DIGITAL)
+        bk_write(0x07, 1u << 13 | 462);              // CTC2: 55 Hz squelch tail
+    bk_write(0x31, bk_read(0x31) & ~0x000E);         // no scrambler, VOX or compander
+    bk_write(0x24, 0);                               // no DTMF decoder
+    bk_agc(v->mod == MOD_AM);
+    bk_write(0x3D, v->mod == MOD_USB ? 0 : 0x2AAB);
+    bk_write(0x73, (bk_read(0x73) & ~0x10) | (v->mod != MOD_FM ? 0x10 : 0));
+    msg_modem_rx();
+    bk_write(0x3F, 1u << 10 | 1u << 13 | 1u << 12 | 1u << 1);   // tail + FSK events
+    tail = false;
+}
+
+static uint8_t direct_mod;             // modulation of the station a sweeping app listens to
+
+static void audio(const vfo_t *v, bool on)
+{
+    static const uint8_t af[MOD_N] = {AF_FM, AF_AM, AF_USB};
+    bk_gpio(G_GREEN, on);
+    if (on) { hal_fm_mute(true); bk_af(af[v->mod]); hal_speaker(true); }
+    else    { hal_speaker(false); bk_af(AF_MUTE); hal_fm_mute(radio_owned); }
+}
+
+void radio_init(void)
+{
+    uint8_t c[8];
+    bk_write(0x00, 0x8000);
+    bk_write(0x00, 0);
+    bk_write(0x37, 0x1D0F);
+    bk_write(0x36, 0x0022);
+    bk_agc(false);
+    bk_write(0x19, 0x1041);
+    static const uint8_t coef[16] = {111, 107, 103, 98, 80, 71, 58, 44, 65, 55, 37, 23, 228, 203, 181, 159};
+    for (int i = 0; i < 16; i++) bk_write(0x09, i << 12 | coef[i]);
+    bk_write(0x1F, 0x5454);
+    bk_write(0x3E, 0xA037);
+    gpio_out = 0x9000;
+    bk_write(0x33, gpio_out);
+    bk_write(0x3F, 0);
+    hal_ee_read(0x1F80, c, 5);
+    static const uint8_t mic_def[5] = {3, 8, 16, 24, 31};
+    for (int i = 0; i < 5; i++) mic_gain[i] = c[i] < 32 ? c[i] : mic_def[i];
+    hal_ee_read(0x1F88, c, 8);
+    if (c[6] < 64) af_vol = c[6];
+    if (c[7] < 16) af_dac = c[7];
+    radio_squelch_reload();
+    rxv = cfg.cur;
+    radio_retune();
+}
+
+void radio_wake(void)
+{
+    quiet_since = hal_ms();
+    if (radio_state == RS_SLEEP) radio_retune();
+}
+
+void radio_retune(void)
+{
+    if (radio_owned) return;
+    radio_state = RS_IDLE;
+    rxv = cfg.cur;
+    rx_program(&vfo[rxv]);
+    audio(&vfo[rxv], false);
+    quiet_since = hop_at = hal_ms();
+}
+
+bool radio_open_now(void)
+{
+    const vfo_t *v = &vfo[rxv];
+    const uint16_t s = bk_read(0x0C);
+    if (!(s & 2)) return false;
+    if (v->mod != MOD_FM || !v->rx_type) return true;
+    return v->rx_type == CODE_TYPE_CONTINUOUS_TONE ? s >> 10 & 1 : (s >> 14 & 3) != 0;
+}
+
+static void rx_poll(void)
+{
+    const uint32_t now = hal_ms();
+    if (radio_state == RS_SLEEP) {
+        // Listen 90 ms, sleep 300 or 600 ms. Message senders lead in with a carrier longer than that.
+        if (now - sleep_at < (cfg.save == 2 ? 600u : 300u)) return;
+        bk_gpio(G_RX, true);
+        bk_rx_on();
+        radio_state = RS_IDLE;
+        hop_at = now;
+        quiet_since = now - 10000 + 90;
+    }
+    const uint16_t st = bk_read(0x0C);
+    if (st & 1) {
+        bk_write(0x02, 0);
+        const uint16_t ev = bk_read(0x02);
+        if (ev & 1u << 10) tail = true;
+        msg_modem_event(ev);
+    }
+    if (!(st & 2)) tail = false;
+    const bool open = radio_monitor || (radio_open_now() && !tail && !msg_receiving());
+    if (now - hop_at >= 40) radio_level = radio_dbm(radio_rx_freq(&vfo[rxv])) + (vfo[rxv].mod == MOD_AM ? am_gain[am_idx].att : 0);
+    if (vfo[rxv].mod == MOD_AM) am_agc();
+    if (open != (radio_state == RS_RX)) {
+        radio_state = open ? RS_RX : RS_IDLE;
+        audio(&vfo[rxv], open);
+        quiet_since = now;
+        heard = true;
+    }
+    if (open || msg_receiving() || (st & 2)) { quiet_since = now; return; }
+    if (cfg.dual && now - hop_at >= 120 && now - quiet_since >= (heard ? 3000u : 120u)) {
+        heard = false;
+        rxv ^= 1;
+        rx_program(&vfo[rxv]);
+        audio(&vfo[rxv], false);
+        hop_at = now;
+        return;
+    }
+    if (cfg.save && !cfg.dual && !link_active() && !msg_busy() && now - quiet_since >= 10000) {
+        bk_write(0x30, 0);
+        bk_write(0x37, 0x1D00);
+        bk_gpio(G_RX, false);
+        radio_state = RS_SLEEP;
+        radio_sleeps++;
+        sleep_at = now;
+    }
+}
+
+void radio_poll(void)
+{
+    if (radio_state == RS_TX) {
+        if (hal_ms() - radio_tx_since > cfg.tot * 60000u) radio_tx_stop();
+        return;
+    }
+    if (!radio_owned) rx_poll();
+}
+
+// --- transmit ----------------------------------------------------------------
+
+uint8_t radio_tx_bias(uint32_t f, uint8_t pwr)
+{
+    static const uint16_t top[7] = {1080, 1370, 1740, 3500, 4000, 4700, 6000};
+    static const uint8_t div[5] = {25, 19, 13, 10, 7};
+    const uint8_t b = radio_band(f);
+    uint8_t c[3];
+    if (is_pmr(f) && pwr > 4) pwr = 4;               // never above 500 mW on PMR446
+    pwr = clampi(pwr, 1, 7) - 1;
+    hal_ee_read(0x1ED0 + b * 16 + (pwr == 6 ? 6 : pwr == 5 ? 3 : 0), c, 3);
+    const int32_t lo = band_lo[b], hi = top[b] * 10000, mid = (lo + hi) / 2, x = clampi(f, lo, hi);
+    int32_t v = x < mid ? c[0] + (c[1] - c[0]) * (x - lo) / (mid - lo) : c[1] + (c[2] - c[1]) * (x - mid) / (hi - mid);
+    if (pwr < 5) v = v * 4 / div[pwr];
+    else if (pwr == 5) v = v * 3 / 4;
+    else v += 30;
+    return clampi(v, 0, 255);
+}
+
+uint8_t radio_tx_start(void)
+{
+    const vfo_t *v = &vfo[cfg.cur];
+    const uint32_t f = radio_tx_freq(v);
+    if (radio_owned || !radio_freq_ok(f) || !radio_tx_allowed(f)) return TXE_PLAN;
+    if (v->mod != MOD_FM) return TXE_MODE;
+    if (battery_critical()) return TXE_BATTERY;
+    if (link_writing()) return TXE_PC;
+    if (v->busy && radio_state == RS_RX) return TXE_BUSY;
+
+    if (rxv != cfg.cur || radio_state == RS_SLEEP) { rxv = cfg.cur; rx_program(v); }
+    audio(v, false);
+    hal_fm_mute(true);
+    radio_monitor = false;
+    bk_write(0x3F, 0);
+    bk_write(0x58, 0);
+    bk_gpio(G_RX, false);
+    bk_write(0x43, v->bw ? 0x3648 : 0x3628);
+    bk_freq(f);
+    bk_af(AF_MUTE);
+    bk_write(0x7E, (bk_read(0x7E) & ~0x38) | 5u << 3);
+    bk_write(0x50, 0x3B20);
+    bk_write(0x37, 0x1D0F);
+    bk_write(0x52, 0x028F);
+    bk_write(0x30, 0);
+    bk_write(0x30, 0xC1FE);
+    hal_delay_ms(10);
+    bk_path(f);
+    bk_gpio(G_PA, true);
+    hal_delay_ms(5);
+    bk_pa(radio_tx_bias(f, v->pwr), f);
+    hal_delay_ms(10);
+    if (v->tx_type == CODE_TYPE_CONTINUOUS_TONE) {
+        bk_write(0x51, 0x904A);
+        bk_write(0x07, (CTCSS_Options[v->tx_code] * 206488u + 50000u) / 100000u);
+    } else if (v->tx_type) {
+        const uint32_t w = DCS_GetGolayCodeWord(v->tx_type, v->tx_code);
+        bk_write(0x51, 0x8033);
+        bk_write(0x07, 2775);
+        bk_write(0x08, w & 0xFFF);
+        bk_write(0x08, 0x8000 | (w >> 12 & 0xFFF));
+    } else bk_write(0x51, 0);
+    bk_gpio(G_RED, true);
+    radio_state = RS_TX;
+    radio_tx_since = hal_ms();
+    return TXE_OK;
+}
+
+void radio_tone(uint16_t hz, uint16_t ms)
+{
+    if (radio_state != RS_TX) return;
+    bk_write(0x50, 0xBB20);
+    bk_write(0x70, 0x8000 | 66u << 8);
+    bk_write(0x71, tone_word(hz));
+    bk_write(0x30, 0xC3FA);                          // TX link, tones instead of microphone
+    hal_delay_ms(20);
+    bk_write(0x50, 0x3B20);
+    hal_delay_ms(ms);
+    bk_write(0x50, 0xBB20);
+    bk_write(0x70, 0);
+    bk_write(0x30, 0xC1FE);
+    bk_write(0x50, 0x3B20);
+}
+
+void radio_tx_stop(void)
+{
+    if (radio_state != RS_TX) return;
+    const vfo_t *v = &vfo[cfg.cur];
+    if (cfg.roger) { radio_tone(1540, 80); radio_tone(1310, 80); }
+    if (v->tx_type >= CODE_TYPE_DIGITAL) { bk_write(0x52, 0x828F); bk_write(0x51, 0x804A); }
+    else { bk_write(0x07, 0x046F); bk_write(0x51, 0x904A); }     // 55 Hz tail mutes the far squelch
+    hal_delay_ms(200);
+    bk_write(0x52, 0x028F);
+    radio_retune();
+}
+
+void radio_tx_cut(void) { if (radio_state == RS_TX) radio_retune(); }
+
+void radio_beep(uint16_t hz, uint16_t ms)
+{
+    if (radio_owned || radio_state == RS_RX || radio_state == RS_TX || msg_receiving()) return;
+    bk_write(0x50, 0xBB20);
+    bk_af(AF_BEEP);
+    bk_write(0x70, 0x8000 | 28u << 8);
+    bk_write(0x30, 0);
+    bk_write(0x30, 0x0302);
+    bk_write(0x71, tone_word(hz));
+    hal_delay_ms(5);
+    hal_speaker(true);
+    hal_delay_ms(15);
+    bk_write(0x50, 0x3B20);
+    hal_delay_ms(ms);
+    bk_write(0x50, 0xBB20);
+    hal_delay_ms(5);
+    hal_speaker(false);
+    bk_write(0x50, 0x3B20);
+    radio_retune();
+}
+
+// --- direct control ----------------------------------------------------------
+
+void radio_take(void)
+{
+    if (radio_state == RS_TX) radio_tx_stop();
+    radio_monitor = false;
+    radio_retune();
+    radio_owned = true;
+    hal_fm_mute(true);
+}
+
+void radio_give(void) { radio_owned = false; hal_fm_mute(false); radio_retune(); }
+
+void radio_sweep_bw(uint32_t step)
+{
+    bk_write(0x43, step <= 625 ? 0x0058 : step <= 833 ? 0x2458 : step <= 1250 ? 0x7F08 : 0x3628);
+}
+
+int16_t radio_measure(uint32_t f)
+{
+    static bool vhf;
+    bk_freq(f);
+    if (vhf != (f < 28000000)) { vhf = !vhf; bk_path(f); }
+    bk_write(0x30, 0);
+    bk_write(0x30, 0xBFF1);
+    hal_delay_us(700);
+    for (int i = 0; i < 25 && (bk_read(0x63) & 0xFF) >= 255; i++) hal_delay_us(100);
+    return radio_dbm(f);
+}
+
+void radio_listen(const vfo_t *v)
+{
+    if (!v) { audio(&vfo[rxv], false); return; }
+    rx_program(v);
+    direct_mod = v->mod;
+    audio(v, true);
+}
+
+void radio_listen_gate(bool open)
+{
+    vfo_t v = {.mod = direct_mod};
+    audio(&v, open);
+}
+
+bool radio_carrier(void) { return bk_read(0x0C) & 2; }
+
+// Is somebody really there? Strength alone cannot tell a signal from local noise.
+bool radio_confirm(const vfo_t *v)
+{
+    rx_program(v);
+    for (int i = 0; i < 12; i++) {
+        hal_delay_ms(10);
+        if (i >= 3 && radio_carrier()) return true;
+    }
+    return false;
+}
+
+bool radio_find_start(void)
+{
+    radio_take();
+    bk_write(0x3F, 0);
+    bk_gpio(G_VHF, false);                           // both filters off: only strong, nearby signals
+    bk_gpio(G_UHF, false);
+    bk_write(0x32, 0x0245);
+    return true;
+}
+bool radio_find_freq(uint32_t *f)
+{
+    const uint16_t h = bk_read(0x0D);
+    if (h & 0x8000) return false;
+    *f = (uint32_t)(h & 0x7FF) << 16 | bk_read(0x0E);
+    bk_write(0x32, 0x0244);
+    bk_write(0x32, 0x0245);
+    return true;
+}
+void radio_find_code_start(uint32_t f)
+{
+    bk_write(0x32, 0x0244);
+    bk_freq(f);
+    bk_path(f);
+    bk_write(0x51, 0x0300);
+    bk_rx_on();
+}
+bool radio_find_code(uint8_t *type, uint8_t *code)
+{
+    const uint16_t h = bk_read(0x69);
+    if (!(h & 0x8000)) {
+        const uint8_t c = DCS_GetCdcssCode((uint32_t)(h & 0xFFF) << 12 | (bk_read(0x6A) & 0xFFF));
+        if (c != 0xFF) { *type = CODE_TYPE_DIGITAL; *code = c; return true; }
+    }
+    const uint16_t l = bk_read(0x68);
+    if (!(l & 0x8000)) {
+        const uint8_t c = DCS_GetCtcssCode((l & 0x1FFF) * 4843 / 10000);
+        if (c != 0xFF) { *type = CODE_TYPE_CONTINUOUS_TONE; *code = c; return true; }
+    }
+    return false;
+}
+void radio_find_stop(void) { bk_write(0x32, 0x0244); bk_write(0x30, 0); radio_give(); }

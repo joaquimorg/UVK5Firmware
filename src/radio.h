@@ -1,0 +1,54 @@
+// Copyright (c) 2026 joaquim.org
+// SPDX-License-Identifier: Apache-2.0
+#ifndef RADIO_H
+#define RADIO_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "store.h"
+
+enum { RS_IDLE, RS_RX, RS_TX, RS_SLEEP };
+enum { TXE_OK, TXE_PLAN, TXE_MODE, TXE_BATTERY, TXE_BUSY, TXE_PC };
+
+extern vfo_t    vfo[2];
+extern uint8_t  rxv;               // VFO being listened to (dual watch moves it)
+extern uint8_t  radio_state;
+extern bool     radio_monitor;
+extern bool     radio_owned;       // an app drives the receiver directly
+extern int16_t  radio_level;       // last RSSI in dBm
+extern uint32_t radio_tx_since;
+extern uint32_t radio_sleeps;
+
+void radio_init(void);
+void radio_retune(void);           // re-apply the selected VFO, back to idle
+void radio_poll(void);             // every 10 ms
+bool radio_freq_ok(uint32_t f);
+uint8_t radio_band(uint32_t f);
+uint32_t radio_tx_freq(const vfo_t *v);
+uint32_t radio_rx_freq(const vfo_t *v);
+bool radio_tx_allowed(uint32_t f);
+uint8_t radio_tx_start(void);      // TXE_xxx
+void radio_tx_stop(void);
+void radio_tx_cut(void);           // end at once, no tail: the answer to a message comes quickly
+void radio_beep(uint16_t hz, uint16_t ms);
+void radio_tone(uint16_t hz, uint16_t ms);   // over the air, while transmitting
+void radio_wake(void);             // postpone power save
+void radio_squelch_reload(void);
+uint8_t radio_tx_bias(uint32_t f, uint8_t pwr);
+
+// Direct receiver control for the sweeping apps.
+void     radio_take(void);
+void     radio_give(void);
+int16_t  radio_measure(uint32_t f);          // tune, settle, dBm
+void     radio_sweep_bw(uint32_t step);
+void     radio_listen(const vfo_t *v);       // squelch bypassed
+void     radio_listen_gate(bool open);       // mute or unmute while listening
+bool     radio_carrier(void);                // squelch output of the chip
+bool     radio_confirm(const vfo_t *v);      // tunes silently, up to 120 ms
+bool     radio_open_now(void);               // squelch + tone state
+int16_t  radio_dbm(uint32_t f);
+bool     radio_find_start(void);
+bool     radio_find_freq(uint32_t *f);
+void     radio_find_code_start(uint32_t f);
+bool     radio_find_code(uint8_t *type, uint8_t *code);
+void     radio_find_stop(void);
+#endif
