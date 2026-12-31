@@ -7,6 +7,7 @@
   state                    live radio state
   key K [K...]             press keys: 0-9 MENU UP DOWN EXIT STAR F SIDE1 SIDE2, prefix L for a long press
   shot FILE.png            picture of the radio's display
+  tone HZ MS [SETTLE [GAIN]]   a tone on the speaker, to tune beeps by ear
   flash FILE.bin           program a raw image; the radio must be in its bootloader (PTT held while switching on)"""
 import argparse, struct, sys, time
 
@@ -132,7 +133,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--port", default="COM3")
     a.add_argument("--baud", type=int, default=115200)
-    a.add_argument("cmd", choices="hello backup state key shot flash".split())
+    a.add_argument("cmd", choices="hello backup state key shot tone flash".split())
     a.add_argument("args", nargs="*")
     o = a.parse_args()
     if o.cmd == "flash":
@@ -152,6 +153,10 @@ def main():
     elif o.cmd == "key":
         for k in o.args:
             link.key(k)
+    elif o.cmd == "tone":
+        v = [int(x) for x in o.args] + [40, 28][max(0, len(o.args) - 2):]
+        link.send(0x0B11, struct.pack("<HHHB", *v)); p = link.recv(0x0B81, 4)
+        print("played" if p and p[6] else "refused, the radio is busy")
     elif o.cmd == "shot":
         fb = link.screen()
         if not fb:

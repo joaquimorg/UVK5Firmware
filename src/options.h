@@ -8,7 +8,7 @@ enum {
     // of the selected VFO
     O_STEP, O_MOD, O_BW, O_PWR, O_RXT, O_TXT, O_DIR, O_OFS, O_REV, O_BUSY, O_L1, O_L2, O_L3,
     // of the radio
-    O_SQL, O_DUAL, O_LIGHT, O_BRIGHT, O_SAVE, O_TOT, O_TXPLAN, O_MIC, O_ROGER, O_BEEP, O_ACK, O_RESUME, O_LIST, O_LOCK, O_HOME,
+    O_SQL, O_DUAL, O_LIGHT, O_BRIGHT, O_SAVE, O_TOT, O_TXPLAN, O_MIC, O_ROGER, O_BEEP, O_KEYS, O_ACK, O_RESUME, O_LIST, O_LOCK, O_HOME,
     O_N
 };
 const char *opt_name(uint8_t o);

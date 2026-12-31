@@ -35,6 +35,8 @@ void radio_tone(uint16_t hz, uint16_t ms);   // over the air, while transmitting
 bool radio_notes_begin(bool air);  // air: while transmitting, else speaker only
 bool radio_note(uint16_t hz, uint16_t ms, bool air);     // false when a key cut a preview short
 void radio_notes_end(bool air);
+bool radio_try_tone(uint16_t hz, uint16_t ms, uint16_t settle, uint8_t gain);
+void radio_click(uint16_t hz);     // key beep, silent whenever it would disturb reception
 void radio_wake(void);             // postpone power save
 void radio_squelch_reload(void);
 uint8_t radio_tx_bias(uint32_t f, uint8_t pwr);

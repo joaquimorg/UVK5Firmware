@@ -117,7 +117,7 @@ void ui_message_arrived(void)
     ui_light();
     dirty = true;
     if (cur == &scr_msg) msg_unread = 0; else ui_toast("New message");
-    if (cfg.beep) { radio_beep(880, 80); radio_beep(1320, 120); }
+    if (cfg.beep & 1) { radio_beep(880, 80); radio_beep(1320, 120); }
 }
 
 void diary_feed(uint32_t f, uint8_t ch, int16_t dbm, bool open)
@@ -176,6 +176,8 @@ void ui_tick(void)
     const uint32_t now = hal_ms();
 
     if (keys_ptt() != ptt) { ptt = !ptt; ptt_edge(ptt); }
+    const uint8_t click = keys_click();
+    if (click && cfg.beep & 2 && !cfg.lock) radio_click(click == 2 ? 1500 : 1000);
     while (keys_next(&k, &ev)) {
         const bool dark = !lit && cfg.light;
         ui_light();

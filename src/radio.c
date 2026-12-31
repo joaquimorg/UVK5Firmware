@@ -392,39 +392,57 @@ uint8_t radio_tx_start_on(uint8_t which)
     return TXE_OK;
 }
 
-// Notes, on the air while transmitting or on the speaker only. Keyed at the tone generator,
-// so each one starts and ends cleanly.
-bool radio_notes_begin(bool air)
+// Notes, on the air while transmitting or on the speaker only. The chip needs its tone
+// generator running before the path that carries it, so notes are keyed with the mute.
+enum { MUTE = 0xBB20, UNMUTE = 0x3B20, GAIN_AIR = 66, GAIN_SPEAKER = 28, SETTLE = 40 };
+
+static bool notes_begin(bool air, uint8_t gain, uint16_t settle)
 {
     if (air ? radio_state != RS_TX : radio_owned || radio_state == RS_RX || radio_state == RS_TX || msg_receiving()) return false;
-    bk_write(0x50, 0xBB20);
-    bk_write(0x70, 0);
-    if (air) bk_write(0x30, 0xC3FA);                      // TX link, tones instead of the microphone
-    else { bk_af(AF_BEEP); bk_write(0x30, 0); bk_write(0x30, 0x0302); hal_speaker(true); }
-    hal_delay_ms(20);
-    bk_write(0x50, 0x3B20);
+    bk_write(0x50, MUTE);
+    bk_write(0x71, tone_word(1000));
+    bk_write(0x70, 0x8000 | gain << 8);
+    bk_af(AF_BEEP);
+    bk_write(0x30, 0);
+    bk_write(0x30, air ? 0xC3FA : 0x0302);                // on the air: TX link, tones instead of the microphone
+    if (!air) { hal_delay_ms(2); hal_speaker(true); }
+    hal_delay_ms(settle);                                 // the audio amplifier needs time to wake up
     return true;
 }
+bool radio_notes_begin(bool air) { return notes_begin(air, air ? GAIN_AIR : GAIN_SPEAKER, air ? 20 : SETTLE); }
 
 bool radio_note(uint16_t hz, uint16_t ms, bool air)
 {
-    if (hz) { bk_write(0x71, tone_word(hz)); bk_write(0x70, 0x8000 | (air ? 66u : 28u) << 8); }
-    else bk_write(0x70, 0);
-    for (; ms; ms -= ms < 10 ? ms : 10) {
+    bool ok = true;
+    if (hz) { bk_write(0x71, tone_word(hz)); bk_write(0x50, UNMUTE); }
+    for (; ms && ok; ms -= ms < 10 ? ms : 10) {
         hal_delay_ms(ms < 10 ? ms : 10);
-        if (!air && (hal_key() != K_NONE || hal_ptt())) { bk_write(0x70, 0); return false; }   // any key stops a preview
+        if (!air && (hal_key() != K_NONE || hal_ptt())) ok = false;       // any key stops a preview
     }
-    bk_write(0x70, 0);
-    return true;
+    bk_write(0x50, MUTE);
+    return ok;
 }
 
 void radio_notes_end(bool air)
 {
-    bk_write(0x50, 0xBB20);
+    bk_write(0x50, MUTE);
+    if (!air) { hal_delay_ms(5); hal_speaker(false); }
     bk_write(0x70, 0);
-    if (air) bk_write(0x30, 0xC1FE); else hal_speaker(false);
-    bk_write(0x50, 0x3B20);
+    bk_af(AF_MUTE);
+    if (air) bk_write(0x30, 0xC1FE);
+    bk_write(0x50, UNMUTE);
     if (!air) radio_retune();
+}
+
+// One tone on the speaker with everything adjustable, to tune the numbers above by ear from a PC.
+bool radio_try_tone(uint16_t hz, uint16_t ms, uint16_t settle, uint8_t gain)
+{
+    if (!notes_begin(false, gain & 127, settle)) return false;
+    bk_write(0x71, tone_word(hz));
+    bk_write(0x50, UNMUTE);
+    hal_delay_ms(ms);
+    radio_notes_end(false);
+    return true;
 }
 
 void radio_tone(uint16_t hz, uint16_t ms)
@@ -453,6 +471,13 @@ void radio_beep(uint16_t hz, uint16_t ms)
     if (!radio_notes_begin(false)) return;
     radio_note(hz, ms, false);
     radio_notes_end(false);
+}
+
+void radio_click(uint16_t hz)
+{
+    if (msg_expecting()) return;
+    radio_wake();
+    radio_try_tone(hz, 60, SETTLE, GAIN_SPEAKER);       // chosen by ear: 25 ms cannot be heard on the radio
 }
 
 // --- direct control ----------------------------------------------------------

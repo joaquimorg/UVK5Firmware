@@ -46,6 +46,7 @@ static const struct { const char *name; uint8_t *p; uint8_t lo, hi; const char *
     [O_MIC]    = {"Mic gain", &cfg.mic, 0, 4, 0, 0, "Raise if you sound quiet"},
     [O_ROGER]  = {"Roger beep", &cfg.roger, 0, ROGER_N - 1, roger_names, 0, "Sent when you release PTT"},
     [O_BEEP]   = {"Alert sound", &cfg.beep, 0, 1, on_off, 0, "Sound for new messages"},
+    [O_KEYS]   = {"Key beep", 0, 0, 1, on_off, 0, "Higher when a hold counts"},
     [O_ACK]    = {"Msg receipts", &cfg.ack, 0, 1, on_off, 0, "Tell senders you got it"},
     [O_RESUME] = {"Radar resume", &cfg.resume, 1, 10, 0, "s", "Wait after a call ends"},
     [O_LIST]   = {"Radar list", &cfg.list, 0, 3, lists, 0, "Channels the radar covers"},
@@ -92,6 +93,8 @@ int opt_index(uint8_t o)
         case O_TXT: return tone_get(V.tx_type, V.tx_code);
         case O_OFS: for (unsigned i = 0; i < N_OF(offsets); i++) if (offsets[i] == V.offset) return i; return -1;
         case O_L1: case O_L2: case O_L3: return V.lists >> (o - O_L1) & 1;
+        case O_BEEP: return cfg.beep & 1;
+        case O_KEYS: return cfg.beep >> 1 & 1;
         default: return *ptr(o) - opts[o].lo;
     }
 }
@@ -103,6 +106,8 @@ void opt_set(uint8_t o, int i)
         case O_RXT: tone_set(&V.rx_type, &V.rx_code, i); break;
         case O_TXT: tone_set(&V.tx_type, &V.tx_code, i); break;
         case O_OFS: V.offset = offsets[i]; break;
+        case O_BEEP: cfg.beep = (cfg.beep & ~1) | i; break;
+        case O_KEYS: cfg.beep = (cfg.beep & ~2) | i << 1; break;
         case O_L1: case O_L2: case O_L3:
             V.lists = (V.lists & ~(1 << (o - O_L1))) | i << (o - O_L1);
             if (V.ch != CH_NONE) ch_set_lists(V.ch, V.lists);

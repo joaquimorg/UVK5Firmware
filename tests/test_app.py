@@ -130,11 +130,21 @@ def test_roger_beeps_preview_on_the_speaker_and_play_on_the_air():
         assert not air or pre[-len(air):] == air, (i, pre, air)
         counts.append(len(air))
     assert counts == [0, 2, 1, 2, 3, 3, 1, 2, 2, 6, 4, 3, 16], counts        # Morse K is -.-, CT1AAA has 16 elements
+def test_key_beep():
+    on = typ("5392") + "tap DOWN\ntap MENU\ntap DOWN\ntap MENU\n" + "tap EXIT\n" * 5
+    tones = lambda L: [int(l.split()[1]) for l in L if l.startswith("TONE")]
+    assert tones(run("tap 1\ntap 4\nlong 5\n")) == []
+    base = len(tones(run(on))); a = tones(run(on + "tap UP\nlong 1\n")); assert a[base:] == [1000, 1000, 1500], a
+    L = run(on + "sig 145.5 -80\nwait 500\ntap MENU\nwait 200\nstate\n"); assert len(tones(L)) == base and last(L)["spk"] == 1      # not over a conversation
+    L = run(on + typ("145525") + "tap MENU\nwait 300\nstate\nsig 145.525 -80\nwait 100\nstate\n"); assert last(L)["rx"] == 14552500 and last(L)["spk"] == 1
+    L = run(on + "hold 1 30\nhold 4 30\nhold 5 30\nhold 5 30\nhold 2 30\nhold 5 30\ntap MENU\nstate\n"); assert last(L)["rx"] == 14552500, last(L)["rx"]   # quick typing
+    L = run(on + "wait 15000\ntap UP\nstate\n"); assert len(tones(L)) == base + 1                                             # also from sleep
+    assert not any(l.startswith("PA") for l in L)
 def test_every_setting_opens_and_every_choice_can_be_reached():
     s = "tap MENU\ntap *\ntap *\n"
-    for i in range(28): s += "tap MENU\n" + ("tap UP\n" if i % 2 else "tap DOWN\n" * 3) + "shot set%d\ntap EXIT\ntap DOWN\n" % i
+    for i in range(29): s += "tap MENU\n" + ("tap UP\n" if i % 2 else "tap DOWN\n" * 3) + "shot set%d\ntap EXIT\ntap DOWN\n" % i
     L = run(s + "state\n"); assert last(L)["scr"] == 1 and last(L)["writes"] == 0
-    del SHOTS[-28:]; sim.sheet([l for l in L if l.startswith("SHOT")], os.path.join(ROOT, "build", "settings.png"), 6, 2)
+    del SHOTS[-29:]; sim.sheet([l for l in L if l.startswith("SHOT")], os.path.join(ROOT, "build", "settings.png"), 6, 2)
 
 # --- transmitting ----------------------------------------------------------------------------
 def test_ptt_transmits_only_inside_the_band_plan():

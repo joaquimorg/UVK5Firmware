@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.12, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Status: 0.15, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -108,7 +108,8 @@ may be missed, because it gives little warning before them.
 |---|---|---|---|---|---|---|---|---|---|---|
 | | FM radio | heard log | dual watch | channel / frequency | find frequency | spectrum | power | radar | reverse | messages |
 
-While transmitting, Side 1 sends a 1750 Hz burst.
+*Key beep* sounds when a key goes down, and higher when a hold counts. It stays silent while the radio is receiving or
+sweeping, so it never costs you a word. While transmitting, Side 1 sends a 1750 Hz burst.
 
 ## Safety
 

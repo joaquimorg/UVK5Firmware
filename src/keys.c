@@ -6,6 +6,7 @@
 static uint8_t  q[16][2], head, tail;
 static uint8_t  raw_prev = K_NONE, down = K_NONE, remote = K_NONE;
 static bool     held, ptt_remote, ptt;
+static uint8_t  click;
 static uint8_t  ptt_n;
 static uint32_t t0;
 
@@ -25,12 +26,15 @@ bool keys_next(uint8_t *k, uint8_t *ev)
     return true;
 }
 
+uint8_t keys_click(void) { const uint8_t c = click; click = 0; return c; }
+
 bool keys_ptt(void) { return ptt || ptt_remote; }
 
 static void change(uint8_t k)
 {
     if (down != K_NONE && !held) push(down, EV_TAP);
     down = k;
+    if (k != K_NONE) click = 1;
     held = false;
     t0 = hal_ms();
 }
@@ -41,7 +45,7 @@ bool keys_remote(uint8_t k, uint8_t f)
     if (k == K_PTT) { ptt_remote = f & 1; return true; }
     if (f & 1) {
         if (remote != k) { remote = k; change(k); }
-        if (f & 2 && !held) { held = true; t0 = hal_ms(); push(k, EV_LONG); }
+        if (f & 2 && !held) { held = true; t0 = hal_ms(); push(k, EV_LONG); click = 2; }
     } else if (remote == k) { remote = K_NONE; change(K_NONE); }
     return true;
 }
@@ -56,6 +60,6 @@ void keys_poll(void)
     raw_prev = k;
     if (down == K_NONE) return;
     const uint32_t d = hal_ms() - t0;
-    if (!held && d >= 450) { held = true; t0 = hal_ms(); push(down, EV_LONG); }
+    if (!held && d >= 450) { held = true; t0 = hal_ms(); push(down, EV_LONG); click = 2; }
     else if (held && d >= 90) { t0 = hal_ms(); push(down, EV_REP); }
 }

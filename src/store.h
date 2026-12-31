@@ -34,7 +34,7 @@ typedef struct {
     uint8_t  tot;           // minutes 1..5
     uint8_t  dual;
     uint8_t  save;          // power save 0..2
-    uint8_t  beep;
+    uint8_t  beep;          // bit 0 alerts, bit 1 keys
     uint8_t  roger;
     uint8_t  txplan;        // TXP_xxx
     uint8_t  mic;           // 0..4
