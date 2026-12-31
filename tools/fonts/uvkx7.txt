@@ -1,4 +1,4 @@
-# Earshot 7, a square pixel face for low contrast LCDs. Copyright (c) 2026 joaquim.org, Apache-2.0
+# UVKx 7, a square pixel face for low contrast LCDs. Copyright (c) 2026 joaquim.org, Apache-2.0
 # One glyph per line: character, then its rows from the top of the capitals. Seven rows, plus two below the baseline.
 # Vertical strokes are two pixels wide, corners are cut by one pixel, there are no diagonals to blur.
 ! ## ## ## ## ## .. ##

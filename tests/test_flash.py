@@ -5,7 +5,7 @@
 import os, struct, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import k5link
-IMG = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "earshot.bin"), "rb").read()
+IMG = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "uvkx-fw.bin"), "rb").read()
 mem, log = {}, []
 class Fake:
     def __init__(self, port, baud): assert baud == 38400; self.q = [self.beacon()]; self.fail = 1
@@ -20,7 +20,7 @@ class Fake:
             mem[a] = b[12:]; self.q.append(struct.pack("<HH", 0x051A, 8) + b"\x8a\x8d\x9f\x1d" + struct.pack(">HH", a, 0))
     def recv(self, want, timeout=1): return self.q.pop(0) if self.q else None
 k5link.Link = Fake
-k5link.flash("X", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "earshot.bin"))
+k5link.flash("X", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "uvkx-fw.bin"))
 got = b"".join(mem[a] for a in sorted(mem))
 assert got[:len(IMG)] == IMG and len(got) - len(IMG) < 256 and log.count(0x0519) == len(mem) + 1
 bad = os.path.join(tempfile.mkdtemp(), "x.bin"); open(bad, "wb").write(b"\xff" * 1000)

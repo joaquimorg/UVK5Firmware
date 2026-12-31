@@ -114,7 +114,7 @@ static void handle(const uint8_t *c, uint16_t len)
             ack(id, ok);
             break;
         }
-        case 0x0B10:                                 // EARSHOT: calibration writes on/off
+        case 0x0B10:                                 // UVKx-FW: calibration writes on/off
             store_unlocked = len >= 8 && u32(c + 4) == 0x4C414321;   // "!CAL"
             ack(id, store_unlocked);
             break;

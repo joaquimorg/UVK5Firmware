@@ -4,6 +4,7 @@
 #include "dcs.h"
 #include "hal.h"
 #include "radio.h"
+#include "roger.h"
 #include "util.h"
 
 #define EE_OWN      0x1C00
@@ -207,6 +208,7 @@ void store_init(void)
     cfg.call[7] = 0;
     cfg.cur &= 1;
     if (cfg.home > 1) cfg.home = 0;
+    if (cfg.roger >= ROGER_N) cfg.roger = 0;
     for (int i = 0; i < 2; i++) {
         hal_ee_read(EE_VFO(i), r, 16);
         unpack(&vfo[i], r);

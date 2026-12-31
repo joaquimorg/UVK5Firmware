@@ -108,6 +108,16 @@ def test_picker_sets_a_tone_and_cancel_keeps_the_old_one():
 def test_typed_offset():
     L = run(typ("14575") + "tap MENU\n" + typ("6337") + "tap DOWN\ntap MENU\n" + "tap 6\ntap 0\ntap 0\nshot offset\ntap MENU\n" + "tap EXIT\n"*4 + typ("6337") + "tap MENU\ntap DOWN\ntap DOWN\ntap MENU\n" + "tap EXIT\n"*4 + "wait 100\nshot repeater\nstate\n")
     s = last(L); assert s["rx"] == 14575000 and s["tx"] == 14515000, s
+def test_roger_beeps_preview_on_the_speaker_and_play_on_the_air():
+    go, counts = typ("76437") + "tap MENU\n", []                           # "ROGER"
+    for i in range(13):
+        L = run(go + "tap DOWN\n" * i + "wait 100\n" + ("shot roger\n" if i == 7 else "") + "tap MENU\n" + "tap EXIT\n" * 6 + "wait 300\nptt 1\nwait 400\nptt 0\nwait 200\nstate\n")
+        pre, air = ([int(l.split()[1]) for l in L if l.startswith("TONE") and l.endswith(w)] for w in ("speaker", "air"))
+        first = next((n for n, l in enumerate(L) if l.startswith("PA")), 0)
+        assert not any(l.endswith("speaker") for l in L[first:]) and last(L)["pa"] == 0 and last(L)["rs"] == 0, i
+        assert not air or pre[-len(air):] == air, (i, pre, air)
+        counts.append(len(air))
+    assert counts == [0, 2, 1, 2, 3, 3, 1, 2, 2, 6, 4, 3, 16], counts        # Morse K is -.-, CT1AAA has 16 elements
 def test_every_setting_opens_and_every_choice_can_be_reached():
     s = "tap MENU\ntap *\ntap *\n"
     for i in range(28): s += "tap MENU\n" + ("tap UP\n" if i % 2 else "tap DOWN\n" * 3) + "shot set%d\ntap EXIT\ntap DOWN\n" % i
@@ -156,7 +166,7 @@ def test_no_automatic_answer_outside_the_band_plan():
 HELLO = pkt(0x0514, b"\x01\0\0\0")
 def test_link_hello_read_write_and_calibration_guard():
     L = run("uart %s\nuart %s\n" % (HELLO, pkt(0x051B, struct.pack("<HBBI", 0xF50, 16, 0, 1)))); r = replies(L)
-    assert r[0][4:11] == b"EARSHOT" and r[1][8:15] == b"CHARLIE"
+    assert r[0][4:11] == b"UVKx-FW" and r[1][8:15] == b"CHARLIE"
     w = lambda a: pkt(0x051D, struct.pack("<HBBI", a, 8, 1, 1) + b"ABCDEFGH")
     out = sim.wslpath(os.path.join(TMP, "w.bin"))
     r = replies(run("uart %s\nuart %s\nuart %s\nsave %s\n" % (HELLO, w(0xF50), w(0x1E00), out))); b = open(os.path.join(TMP, "w.bin"), "rb").read()

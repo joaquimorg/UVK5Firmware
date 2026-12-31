@@ -4,6 +4,7 @@
 #include "dcs.h"
 #include "hal.h"
 #include "radio.h"
+#include "roger.h"
 #include "store.h"
 #include "util.h"
 
@@ -43,7 +44,7 @@ static const struct { const char *name; uint8_t *p; uint8_t lo, hi; const char *
     [O_TOT]    = {"TX limit", &cfg.tot, 1, 5, 0, "min", "Stops a stuck transmission"},
     [O_TXPLAN] = {"TX bands", &cfg.txplan, 0, 3, plans, 0, "Where transmitting is allowed"},
     [O_MIC]    = {"Mic gain", &cfg.mic, 0, 4, 0, 0, "Raise if you sound quiet"},
-    [O_ROGER]  = {"Roger beep", &cfg.roger, 0, 1, on_off, 0, "Tone when you release PTT"},
+    [O_ROGER]  = {"Roger beep", &cfg.roger, 0, ROGER_N - 1, roger_names, 0, "Sent when you release PTT"},
     [O_BEEP]   = {"Alert sound", &cfg.beep, 0, 1, on_off, 0, "Sound for new messages"},
     [O_ACK]    = {"Msg receipts", &cfg.ack, 0, 1, on_off, 0, "Tell senders you got it"},
     [O_RESUME] = {"Radar resume", &cfg.resume, 1, 10, 0, "s", "Wait after a call ends"},

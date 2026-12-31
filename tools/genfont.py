@@ -5,7 +5,7 @@
 usage: genfont.py [text] [small]    names of files in tools/fonts, .txt (drawn here) or .bdf"""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-TEXT = sys.argv[1] if len(sys.argv) > 1 else "earshot7"
+TEXT = sys.argv[1] if len(sys.argv) > 1 else "uvkx7"
 SMALL = sys.argv[2] if len(sys.argv) > 2 else "font_tiny5"
 
 def drawn(path):

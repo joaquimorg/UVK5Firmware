@@ -15,7 +15,7 @@ def sh(cmd, **kw):
 
 def build():
     r = sh("mkdir -p build && gcc -std=gnu2x -O1 -g -fshort-enums -fsanitize=address,undefined -fno-sanitize-recover=all "
-           "-Wall -Wextra -Wno-format-truncation -Isrc sim/hal_sim.c src/*.c -lm -o build/earshot-sim")
+           "-Wall -Wextra -Wno-format-truncation -Isrc sim/hal_sim.c src/*.c -lm -o build/uvkx-fw-sim")
     if r.returncode or r.stderr:
         sys.stderr.write(r.stderr.decode())
     if r.returncode:
@@ -26,7 +26,7 @@ def wslpath(p):
     return "/mnt/" + p[0].lower() + p[2:].replace("\\", "/") if os.name == "nt" else p
 
 def run(script, eeprom=None):
-    r = sh("./build/earshot-sim " + ("'%s'" % wslpath(eeprom) if eeprom else ""), input=script.encode())
+    r = sh("./build/uvkx-fw-sim " + ("'%s'" % wslpath(eeprom) if eeprom else ""), input=script.encode())
     lines = r.stdout.decode().splitlines()
     if r.returncode:
         sys.stderr.write(r.stderr.decode()[-4000:])

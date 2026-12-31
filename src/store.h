@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Settings, channels and the EEPROM map.
 //
-// EARSHOT keeps the channel, name and attribute layout of the stock-derived
+// UVKx-FW keeps the channel, name and attribute layout of the stock-derived
 // firmwares, so existing channels and PC tools keep working. Its own data lives
 // only in 0x1C00-0x1CFF (the never used DTMF contact list), which means going
 // back to another firmware finds its settings untouched. Calibration

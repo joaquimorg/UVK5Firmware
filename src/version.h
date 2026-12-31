@@ -3,8 +3,8 @@
 // The one place that names the firmware.
 #ifndef VERSION_H
 #define VERSION_H
-#define NAME "EARSHOT"
-#define VERSION_NUMBER "0.9"
+#define NAME "UVKx-FW"
+#define VERSION_NUMBER "0.10"
 #define VERSION NAME " " VERSION_NUMBER        // at most 15 characters, sent to PC tools
 #define COPYRIGHT "(c) 2026 joaquim.org"
 #endif

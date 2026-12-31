@@ -7,12 +7,12 @@
 //   0  'M' 'S'
 //   2  text, up to 29 chars, zero padded (byte 31 is 0)
 //   32 sender id, zero padded (16)
-//   48 'E' marks an EARSHOT frame (V1.0 sends zeros here: no checksum)
+//   48 'E' marks a UVKx-FW frame (V1.0 sends zeros here: no checksum)
 //   49 sequence number
 //   50 CRC-16 of bytes 0..49, little endian
 // Service frames start their text with ESC ESC ESC:
 //   "RCVD" seq rssi   acknowledgement, rssi = -dBm as heard by the other side
-//   "PING"            asks every EARSHOT in range for an acknowledgement
+//   "PING"            asks every UVKx-FW in range for an acknowledgement
 #ifndef MSG_H
 #define MSG_H
 #include <stdbool.h>

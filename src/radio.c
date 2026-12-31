@@ -9,6 +9,7 @@
 #include "hal.h"
 #include "link.h"
 #include "msg.h"
+#include "roger.h"
 #include "util.h"
 
 vfo_t    vfo[2];
@@ -358,27 +359,53 @@ uint8_t radio_tx_start(void)
     return TXE_OK;
 }
 
-void radio_tone(uint16_t hz, uint16_t ms)
+// Notes, on the air while transmitting or on the speaker only. Keyed at the tone generator,
+// so each one starts and ends cleanly.
+bool radio_notes_begin(bool air)
 {
-    if (radio_state != RS_TX) return;
-    bk_write(0x50, 0xBB20);
-    bk_write(0x70, 0x8000 | 66u << 8);
-    bk_write(0x71, tone_word(hz));
-    bk_write(0x30, 0xC3FA);                          // TX link, tones instead of microphone
-    hal_delay_ms(20);
-    bk_write(0x50, 0x3B20);
-    hal_delay_ms(ms);
+    if (air ? radio_state != RS_TX : radio_owned || radio_state == RS_RX || radio_state == RS_TX || msg_receiving()) return false;
     bk_write(0x50, 0xBB20);
     bk_write(0x70, 0);
-    bk_write(0x30, 0xC1FE);
+    if (air) bk_write(0x30, 0xC3FA);                      // TX link, tones instead of the microphone
+    else { bk_af(AF_BEEP); bk_write(0x30, 0); bk_write(0x30, 0x0302); hal_speaker(true); }
+    hal_delay_ms(20);
     bk_write(0x50, 0x3B20);
+    return true;
+}
+
+bool radio_note(uint16_t hz, uint16_t ms, bool air)
+{
+    if (hz) { bk_write(0x71, tone_word(hz)); bk_write(0x70, 0x8000 | (air ? 66u : 28u) << 8); }
+    else bk_write(0x70, 0);
+    for (; ms; ms -= ms < 10 ? ms : 10) {
+        hal_delay_ms(ms < 10 ? ms : 10);
+        if (!air && (hal_key() != K_NONE || hal_ptt())) { bk_write(0x70, 0); return false; }   // any key stops a preview
+    }
+    bk_write(0x70, 0);
+    return true;
+}
+
+void radio_notes_end(bool air)
+{
+    bk_write(0x50, 0xBB20);
+    bk_write(0x70, 0);
+    if (air) bk_write(0x30, 0xC1FE); else hal_speaker(false);
+    bk_write(0x50, 0x3B20);
+    if (!air) radio_retune();
+}
+
+void radio_tone(uint16_t hz, uint16_t ms)
+{
+    if (!radio_notes_begin(true)) return;
+    radio_note(hz, ms, true);
+    radio_notes_end(true);
 }
 
 void radio_tx_stop(void)
 {
     if (radio_state != RS_TX) return;
     const vfo_t *v = &vfo[cfg.cur];
-    if (cfg.roger) { radio_tone(1540, 80); radio_tone(1310, 80); }
+    roger_play(cfg.roger, true);
     if (v->tx_type >= CODE_TYPE_DIGITAL) { bk_write(0x52, 0x828F); bk_write(0x51, 0x804A); }
     else { bk_write(0x07, 0x046F); bk_write(0x51, 0x904A); }     // 55 Hz tail mutes the far squelch
     hal_delay_ms(200);
@@ -390,23 +417,9 @@ void radio_tx_cut(void) { if (radio_state == RS_TX) radio_retune(); }
 
 void radio_beep(uint16_t hz, uint16_t ms)
 {
-    if (radio_owned || radio_state == RS_RX || radio_state == RS_TX || msg_receiving()) return;
-    bk_write(0x50, 0xBB20);
-    bk_af(AF_BEEP);
-    bk_write(0x70, 0x8000 | 28u << 8);
-    bk_write(0x30, 0);
-    bk_write(0x30, 0x0302);
-    bk_write(0x71, tone_word(hz));
-    hal_delay_ms(5);
-    hal_speaker(true);
-    hal_delay_ms(15);
-    bk_write(0x50, 0x3B20);
-    hal_delay_ms(ms);
-    bk_write(0x50, 0xBB20);
-    hal_delay_ms(5);
-    hal_speaker(false);
-    bk_write(0x50, 0x3B20);
-    radio_retune();
+    if (!radio_notes_begin(false)) return;
+    radio_note(hz, ms, false);
+    radio_notes_end(false);
 }
 
 // --- direct control ----------------------------------------------------------

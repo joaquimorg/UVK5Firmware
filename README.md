@@ -1,11 +1,11 @@
-# EARSHOT
+# UVKx-FW
 
-New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). It remembers everything within earshot.
+New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that remembers what it heard.
 
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.9, in testing.** Reception and message exchange with a UV-KX V1.0 are verified on real radios.
+> **Status: 0.10, in testing.** Reception and message exchange with a UV-KX V1.0 are verified on real radios.
 > Back up your EEPROM first: `python tools/k5link.py backup backups/eeprom.bin`
 
 ## What is different
@@ -37,7 +37,8 @@ Also: spectrum with waterfall, frequency and tone finder, broadcast FM, CTCSS/DC
 | Side 2 | heard log | messages |
 
 Hold a digit: 0 FM radio, 1 heard log, 2 dual watch, 3 channel/frequency, 4 find frequency, 5 spectrum, 6 power,
-7 radar, 8 reverse, 9 messages. While transmitting, Side 1 sends a 1750 Hz burst.
+7 radar, 8 reverse, 9 messages. *Roger beep* offers twelve signals, including Morse K and your callsign in Morse; each one plays on the speaker as you move over it.
+While transmitting, Side 1 sends a 1750 Hz burst.
 
 **Menu:** Up/Down scroll, * next tab (Apps, Do, Channel, Radio), digits search everything, MENU opens.
 **Choosing a value:** Up/Down or 4/6 previous and next, 2/8 a row up and down, MENU save, EXIT cancel. For *Offset*, type it: `600` kHz or `7*6` MHz.
@@ -55,10 +56,10 @@ Hold a digit: 0 FM radio, 1 heard log, 2 dual watch, 3 channel/frequency, 4 find
 
 ## Build, test, program
 
-    make                                             # build/earshot.bin and build/earshot.packed.bin
+    make                                             # build/uvkx-fw.bin and build/uvkx-fw.packed.bin
     python tests/test_app.py                         # the real application on a virtual radio (gcc; through WSL on Windows)
     python tests/test_flash.py                       # the programmer
-    python tools/k5link.py flash build/earshot.bin   # radio switched on with PTT held
+    python tools/k5link.py flash build/uvkx-fw.bin   # radio switched on with PTT held
     python tools/k5link.py shot screen.png           # picture of the radio's display
 
 Needs arm-none-eabi-gcc 13, make, Python 3 with pyserial and Pillow. The mirror and remote control of uv-kx-tools work, at 115200 baud.

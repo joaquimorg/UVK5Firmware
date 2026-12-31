@@ -31,6 +31,9 @@ void radio_tx_stop(void);
 void radio_tx_cut(void);           // end at once, no tail: the answer to a message comes quickly
 void radio_beep(uint16_t hz, uint16_t ms);
 void radio_tone(uint16_t hz, uint16_t ms);   // over the air, while transmitting
+bool radio_notes_begin(bool air);  // air: while transmitting, else speaker only
+bool radio_note(uint16_t hz, uint16_t ms, bool air);     // false when a key cut a preview short
+void radio_notes_end(bool air);
 void radio_wake(void);             // postpone power save
 void radio_squelch_reload(void);
 uint8_t radio_tx_bias(uint32_t f, uint8_t pwr);

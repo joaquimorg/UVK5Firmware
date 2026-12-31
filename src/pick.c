@@ -4,6 +4,7 @@
 // and a line that says what the setting does.
 #include "options.h"
 #include "radio.h"
+#include "roger.h"
 #include "ui.h"
 #include "util.h"
 
@@ -72,6 +73,7 @@ static void k_key(uint8_t k, uint8_t ev)
     else if (step == 1) cur_i = 0;
     else if (step == -1) cur_i = count - 1;
     if (opt == O_BRIGHT) hal_backlight(cur_i + 1);        // see it before choosing it
+    if (opt == O_ROGER && ev == EV_TAP) { ui_draw_now(); roger_play(cur_i, false); }        // and hear it
 }
 
 // Every choice has a button, only the one in use is filled. The solid bar is just the cursor.

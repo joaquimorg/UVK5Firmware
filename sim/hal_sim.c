@@ -110,6 +110,7 @@ void bk_write(uint8_t r, uint16_t v)
     if (r == 0x5F && tx_n < 63) { txf[tx_n++] = v; txf[tx_n++] = v >> 8; }
     if (r == 0x59 && v & 0x0800) { printf("FSK "); for (int i = 0; i < tx_n; i++) printf("%02x", txf[i]); printf(" @%u\n", freq); irq |= 0x8000; fsk_at = now_us; }
     if (r == 0x59 && v & 0x1000 && fsk_at) { printf("TURN %d\n", (int)((now_us - fsk_at) / 1000)); fsk_at = 0; }
+    if (r == 0x70 && v & 0x8000) printf("TONE %d %s\n", (int)(reg[0x71] / 10.32444 + .5), reg[0x36] >> 8 ? "air" : "speaker");
     if (r == 0x36 && v >> 8) {                                       // amplifier biased: a real transmission
         printf("PA bias=%d f=%u\n", v >> 8, freq);
         if (!radio_tx_allowed(freq)) { tx_illegal++; printf("ILLEGAL TX\n"); }
