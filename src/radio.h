@@ -45,9 +45,8 @@ int16_t  radio_measure(uint32_t f);          // tune, settle, dBm
 void     radio_sweep_bw(uint32_t step);
 void     radio_listen(const vfo_t *v);       // squelch bypassed
 void     radio_listen_gate(bool open);       // mute or unmute while listening
-bool     radio_carrier(void);                // squelch output of the chip
-bool     radio_confirm(const vfo_t *v);      // tunes silently, up to 120 ms
-bool     radio_open_now(void);               // squelch + tone state
+bool     radio_carrier(void);                // is there a signal? ask every 10 ms or slower
+bool     radio_confirm(const vfo_t *v);      // tunes silently, up to 250 ms
 int16_t  radio_dbm(uint32_t f);
 bool     radio_find_start(void);
 bool     radio_find_freq(uint32_t *f);

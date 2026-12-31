@@ -24,6 +24,9 @@ static uint8_t  af_vol = 58, af_dac = 14, mic_gain[5];
 static uint32_t quiet_since, hop_at, sleep_at;
 static bool     tail, heard;       // heard: stay on a VFO for a while after it was active
 static uint8_t  am_idx;
+static const uint8_t *lim = sql_tab[0];   // squelch limits for the tuned band
+static uint8_t  strong;
+static uint32_t hold;
 
 enum { G_RX = 0, G_PA = 1, G_UHF = 3, G_VHF = 4, G_RED = 5, G_GREEN = 6 };
 enum { AF_MUTE = 0, AF_FM = 1, AF_BEEP = 3, AF_USB = 5, AF_AM = 7 };
@@ -124,8 +127,30 @@ void radio_squelch_reload(void)
     }
 }
 
+// The chip's own squelch output takes 90 to 155 ms to open after tuning, but its noise and
+// glitch readings are settled within 10 ms (measured). They tell an empty channel at once.
+enum { NOTHING, MAYBE, STRONG };
+static uint8_t glance(void)
+{
+    const uint8_t noise = bk_read(0x65) & 0x7F;
+    if (noise > lim[3]) return NOTHING;
+    return noise <= lim[2] * 3 / 4 && (bk_read(0x63) & 0xFF) <= lim[5] ? STRONG : MAYBE;
+}
+
+// Squelch: a clear carrier opens after two glances 10 ms apart, anything weaker is left to the chip.
+static bool carrier(uint16_t status, uint8_t seen)
+{
+    const uint32_t now = hal_ms();
+    if (status & 2) { hold = 0; return true; }
+    strong = seen == STRONG ? strong < 9 ? strong + 1 : 9 : 0;
+    if (strong >= 2) hold = now + 150;                // bridges the gap until the chip agrees
+    return hold && (int32_t)(hold - now) > 0;
+}
+
 static void rx_program(const vfo_t *v)
 {
+    strong = 0;
+    hold = 0;
     const uint32_t f = radio_rx_freq(v);
     hal_speaker(false);
     bk_gpio(G_GREEN, false);
@@ -137,10 +162,10 @@ static void rx_program(const vfo_t *v)
     bk_write(0x02, 0);
     bk_write(0x7D, 0xE940 | (mic_gain[cfg.mic] & 0x1F));
     bk_freq(f);
-    const uint8_t *t = sql_tab[radio_band(f) < 3];
+    const uint8_t *t = lim = sql_tab[radio_band(f) < 3];
     bk_write(0x70, 0);
     bk_write(0x4D, 0xA000 | t[4]);
-    bk_write(0x4E, 1u << 14 | 5u << 11 | 6u << 9 | t[5]);
+    bk_write(0x4E, 1u << 14 | 3u << 11 | 2u << 9 | t[5]);     // open delay 3 of 7, was 5
     bk_write(0x4F, t[3] << 8 | t[2]);
     bk_write(0x78, t[0] << 8 | t[1]);
     bk_af(AF_MUTE);
@@ -226,11 +251,9 @@ void radio_retune(void)
     quiet_since = hop_at = hal_ms();
 }
 
-bool radio_open_now(void)
+static bool tone_ok(uint16_t s)
 {
     const vfo_t *v = &vfo[rxv];
-    const uint16_t s = bk_read(0x0C);
-    if (!(s & 2)) return false;
     if (v->mod != MOD_FM || !v->rx_type) return true;
     return v->rx_type == CODE_TYPE_CONTINUOUS_TONE ? s >> 10 & 1 : (s >> 14 & 3) != 0;
 }
@@ -239,23 +262,28 @@ static void rx_poll(void)
 {
     const uint32_t now = hal_ms();
     if (radio_state == RS_SLEEP) {
-        // Listen 90 ms, sleep 300 or 600 ms. Message senders lead in with a carrier longer than that.
-        if (now - sleep_at < (cfg.save == 2 ? 600u : 300u)) return;
+        // A glance of 40 ms between naps: hears sooner than long listens and costs less battery.
+        if (now - sleep_at < (cfg.save == 2 ? 500u : 180u)) return;
         bk_gpio(G_RX, true);
         bk_rx_on();
         radio_state = RS_IDLE;
         hop_at = now;
-        quiet_since = now - 10000 + 90;
+        quiet_since = now - 10000 + 40;
+        strong = 0;
+        hold = 0;
+        return;
     }
     const uint16_t st = bk_read(0x0C);
+    const uint8_t seen = glance();
+    const bool sq = carrier(st, seen);
     if (st & 1) {
         bk_write(0x02, 0);
         const uint16_t ev = bk_read(0x02);
         if (ev & 1u << 10) tail = true;
         msg_modem_event(ev);
     }
-    if (!(st & 2)) tail = false;
-    const bool open = radio_monitor || (radio_open_now() && !tail && !msg_receiving());
+    if (!sq) tail = false;
+    const bool open = radio_monitor || (sq && tone_ok(st) && !tail && !msg_receiving());
     if (now - hop_at >= 40) radio_level = radio_dbm(radio_rx_freq(&vfo[rxv])) + (vfo[rxv].mod == MOD_AM ? am_gain[am_idx].att : 0);
     if (vfo[rxv].mod == MOD_AM) am_agc();
     if (open != (radio_state == RS_RX)) {
@@ -264,8 +292,9 @@ static void rx_poll(void)
         quiet_since = now;
         heard = true;
     }
-    if (open || msg_receiving() || (st & 2)) { quiet_since = now; return; }
-    if (cfg.dual && now - hop_at >= 120 && now - quiet_since >= (heard ? 3000u : 120u)) {
+    if (open || msg_receiving() || sq) { quiet_since = now; return; }
+    if (seen != NOTHING && now - hop_at < 250) return;                 // something there: give the chip time to decide
+    if (cfg.dual && now - hop_at >= 40 && now - quiet_since >= (heard ? 3000u : 40u)) {
         heard = false;
         rxv ^= 1;
         rx_program(&vfo[rxv]);
@@ -466,15 +495,17 @@ void radio_listen_gate(bool open)
     audio(&v, open);
 }
 
-bool radio_carrier(void) { return bk_read(0x0C) & 2; }
+bool radio_carrier(void) { return carrier(bk_read(0x0C), glance()); }
 
 // Is somebody really there? Strength alone cannot tell a signal from local noise.
 bool radio_confirm(const vfo_t *v)
 {
     rx_program(v);
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 25; i++) {
         hal_delay_ms(10);
-        if (i >= 3 && radio_carrier()) return true;
+        const uint8_t seen = glance();
+        if (carrier(bk_read(0x0C), seen)) return true;
+        if (i >= 3 && seen == NOTHING) return false;
     }
     return false;
 }

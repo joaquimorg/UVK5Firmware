@@ -5,30 +5,97 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.10, in testing.** Reception and message exchange with a UV-KX V1.0 are verified on real radios.
-> Back up your EEPROM first: `python tools/k5link.py backup backups/eeprom.bin`
+> **Status: 0.11, in testing.** Reception and message exchange with a UV-KX V1.0 are verified on real radios.
+> Transmitted audio still needs more listening tests.
+> Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
-## What is different
+## Main screen
 
-- **Find anything.** Type digits and they are read at once as a frequency, a channel number and T9 letters.
-  `1455` offers 145.500, `446006` gives 446.00625, `778` finds Squelch. No numbered menus to memorise.
-- **Every choice in view.** Opening a setting shows all its values at once, the one in use marked, with a line that says what it does.
-- **A main screen that changes with what you do.** Waiting, it shows the last minute of signal history, so you can see that somebody called
-  while you looked away. Receiving, the same place is a meter. Transmitting, your microphone level.
-- **Two main screens.** *Focus* shows just the channel. *A / B* shows both VFOs, the selected one open with all its details. Pick one in MENU, Radio, *Main screen*.
-- **Heard log.** Everything received: who, how long ago, for how long and how strong. MENU goes back there.
-- **Channel radar.** Memory channels side by side like a spectrum. It stops where there is a real carrier, not just noise.
-- **Messages with a report.** Checksummed, with a receipt that says how strongly the other side heard you, and a "who is there?" call.
-  Compatible with the UV-KX V1.0 messenger.
+There are two, chosen in MENU, *Radio*, *Main screen*.
 
-Also: spectrum with waterfall, frequency and tone finder, broadcast FM, CTCSS/DCS, repeater offsets, dual watch, AM and USB reception.
+**Focus** shows the channel and little else. When somebody talks the block turns solid, and afterwards the bottom line
+says who it was and how long ago.
+
+| Waiting | Receiving |
+|:---:|:---:|
+| <img src="docs/screens/focus.png" width="260" alt="Waiting"> | <img src="docs/screens/focus-receive.png" width="260" alt="Receiving"> |
+
+**A / B** shows both VFOs. A is always above B. The selected one opens with its details, each in a fixed place: mode,
+bandwidth, power, tone, repeater shift and scan list (or tuning step). The other folds into one line. EXIT swaps them.
+
+| Waiting | Receiving | Transmitting |
+|:---:|:---:|:---:|
+| <img src="docs/screens/ab.png" width="260" alt="Waiting"> | <img src="docs/screens/ab-receive.png" width="260" alt="Receiving"> | <img src="docs/screens/ab-transmit.png" width="260" alt="Transmitting"> |
+
+The strip at the bottom changes with what you do. Waiting, it is the last minute of signal, so a call you missed is
+still visible. Receiving, it is a meter. Transmitting, your microphone level.
+
+## Find anything
+
+There are no numbered menus. Type digits on the main screen and they are read at once as a frequency, a channel number
+and T9 letters: `1455` offers 145.500, `446006` gives 446.00625, `73` finds REPEATER and Reverse. `*` types a decimal
+point. MENU with nothing typed shows everything in four tabs, and `*` moves to the next tab.
+
+| Search | Menu | Settings of the channel |
+|:---:|:---:|:---:|
+| <img src="docs/screens/find-name.png" width="260" alt="Search"> | <img src="docs/screens/menu.png" width="260" alt="Menu"> | <img src="docs/screens/menu-channel.png" width="260" alt="Settings of the channel"> |
+
+Opening a setting shows its values together, with the one in use marked and a line that says what it does. Roger beeps
+play on the speaker as you move over them, without transmitting.
+
+| CTCSS and DCS | Roger beeps |
+|:---:|:---:|
+| <img src="docs/screens/choose-tone.png" width="260" alt="CTCSS and DCS"> | <img src="docs/screens/choose-roger.png" width="260" alt="Roger beeps"> |
+
+| Key | While choosing a value |
+|---|---|
+| Up / Down, or 4 / 6 | previous, next |
+| 2 / 8 | one row up, down |
+| MENU | save |
+| EXIT | cancel |
+
+*Offset size* can also be typed: `600` for 600 kHz or `7*6` for 7.6 MHz.
+
+## Hearing things
+
+| Channel radar | Spectrum | Heard log |
+|:---:|:---:|:---:|
+| <img src="docs/screens/radar.png" width="260" alt="Channel radar"> | <img src="docs/screens/spectrum.png" width="260" alt="Spectrum"> | <img src="docs/screens/heard.png" width="260" alt="Heard log"> |
+
+- **Channel radar** sweeps the memory channels and draws them side by side. It stops where there is a real carrier, not
+  just noise. MENU listens, `*` skips a channel, F holds, 0-3 pick the scan list, hold MENU to keep the channel.
+- **Spectrum** shows 128 points and a waterfall. Up/Down move, 2/8 zoom, 4/6 cursor, 5 centre, 0 follow the peak,
+  `*` stop on signals, MENU listens, hold MENU to keep the frequency.
+- **Heard log** lists everything received: who, how long ago, for how long and how strong. MENU goes back there.
+
+A clear signal opens the squelch 15 to 64 ms after tuning (measured on a radio), because the noise readings of the
+BK4819 settle long before its own squelch output does. This is also what keeps dual watch and power save responsive.
+
+| Find frequency | Broadcast FM |
+|:---:|:---:|
+| <img src="docs/screens/finder.png" width="260" alt="Find frequency"> | <img src="docs/screens/fm.png" width="260" alt="Broadcast FM"> |
+
+**Find frequency** reads the frequency and tone of a radio transmitting close by.
+
+## Messages
+
+| Conversation | Typing |
+|:---:|:---:|
+| <img src="docs/screens/messages.png" width="260" alt="Conversation"> | <img src="docs/screens/messages-keys.png" width="260" alt="Typing"> |
+
+Text messages over the air, compatible with the UV-KX V1.0 messenger. Between radios with this firmware they are
+checksummed, and the receipt says how strongly the other side heard you. While typing, the letters of the key appear
+with the chosen one solid.
+
+MENU sends, Down brings ready-made texts, `*` switches to numbers, F erases, and holding MENU asks who is there. Messages
+from a V1.0 come with little warning, so some may be missed with dual watch or power save on.
 
 ## Keys on the main screen
 
 | Key | Tap | Hold |
 |---|---|---|
 | 0-9 | search, starting with that digit | see below |
-| MENU | search: apps, actions, settings | heard log |
+| MENU | menu | heard log |
 | Up / Down | frequency or channel | repeats |
 | EXIT | swap A / B | |
 | * | channel radar | spectrum |
@@ -36,15 +103,11 @@ Also: spectrum with waterfall, frequency and tone finder, broadcast FM, CTCSS/DC
 | Side 1 | monitor | torch |
 | Side 2 | heard log | messages |
 
-Hold a digit: 0 FM radio, 1 heard log, 2 dual watch, 3 channel/frequency, 4 find frequency, 5 spectrum, 6 power,
-7 radar, 8 reverse, 9 messages. *Roger beep* offers twelve signals, including Morse K and your callsign in Morse; each one plays on the speaker as you move over it.
-While transmitting, Side 1 sends a 1750 Hz burst.
+| Hold | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | FM radio | heard log | dual watch | channel / frequency | find frequency | spectrum | power | radar | reverse | messages |
 
-**Menu:** Up/Down scroll, * next tab (Apps, Do, Channel, Radio), digits search everything, MENU opens.
-**Choosing a value:** Up/Down or 4/6 previous and next, 2/8 a row up and down, MENU save, EXIT cancel. For *Offset*, type it: `600` kHz or `7*6` MHz.
-**Spectrum:** Up/Down move, 2/8 zoom, 4/6 cursor, 5 centre, MENU listen, hold MENU to keep the frequency, * stop on signals, 0 follow the peak.
-**Radar:** MENU listen, * skip a channel, F hold, 0-3 scan list, hold MENU to keep the channel.
-**Messages:** type with the keypad (the letters of each key appear as you press it), * numbers, F erase, MENU send, Down ready-made texts, hold MENU to ask who is there.
+While transmitting, Side 1 sends a 1750 Hz burst.
 
 ## Safety
 
@@ -52,28 +115,39 @@ While transmitting, Side 1 sends a 1750 Hz burst.
   Never above the 500 mW setting on PMR446. You are responsible for your licence and local rules.
 - Message receipts are sent automatically inside those bands. Turn them off with *Msg receipts*.
 - Calibration data (0x1E00 and up) is never written, not even from a PC, without an explicit unlock command.
-- Its own settings live only in 0x1C00-0x1CFF. Channels and names keep the usual format, and another firmware finds its settings untouched.
+- Its own settings live only in 0x1C00-0x1CFF. Channels and names keep the usual format, and another firmware finds its
+  settings untouched.
+- Use it at your own risk.
 
 ## Build, test, program
 
     make                                             # build/uvkx-fw.bin and build/uvkx-fw.packed.bin
-    python tests/test_app.py                         # the real application on a virtual radio (gcc; through WSL on Windows)
+    python tests/test_app.py                         # the real application on a virtual radio
     python tests/test_flash.py                       # the programmer
-    python tools/k5link.py flash build/uvkx-fw.bin   # radio switched on with PTT held
+    python tools/screens.py                          # draws the pictures on this page
+
+    python tools/k5link.py backup backups/eeprom.bin
+    python tools/k5link.py flash build/uvkx-fw.bin   # then switch the radio on with PTT held
     python tools/k5link.py shot screen.png           # picture of the radio's display
 
-Needs arm-none-eabi-gcc 13, make, Python 3 with pyserial and Pillow. The mirror and remote control of uv-kx-tools work, at 115200 baud.
+The port is COM3 unless you add `--port`. Building needs arm-none-eabi-gcc 13, make and Python 3 with pyserial and Pillow.
+The simulator needs gcc 13 or newer, on Windows through WSL (Ubuntu). The display mirror and remote control of
+[uv-kx-tools](https://github.com/joaquimorg/uv-kx-tools) use the same protocol, at 115200 baud.
 
 ## Layout
 
 - `src/` portable application, talks to the hardware only through `hal.h`
 - `src/hw/` DP32G030 layer
 - `sim/` virtual radio
-- `tools/` programmer, simulator runner, font generator
+- `tools/` programmer, simulator runner, fonts and pictures
 - `tests/`
 
 The name, version and copyright are defined in `src/version.h`.
 
+## Not included
+
+VOX, DTMF, scrambling, voice prompts and alarms. The interface is in English only for now.
+
 ## Licence
 
-Copyright (c) 2026 [joaquim.org](https://joaquim.org). Apache License 2.0.
+Copyright (c) 2026 [joaquim.org](https://joaquim.org). Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -26,12 +26,13 @@ static uint8_t  key = K_NONE; static bool ptt, spk, torch;
 static uint8_t  light; static uint16_t fmf;
 static uint8_t  ub[4096]; static int ub_r, ub_w;
 static int      tx_illegal;
+static uint64_t tuned_at;               // the squelch output of the real chip needs 90-155 ms after this
 static uint64_t fsk_at, air_at;           // when our last frame started, when the one on the air did
 static int      air_n;
 static uint8_t  air[64];
 static double   nz_lo, nz_hi, nz_db;
 
-typedef struct { double mhz, dbm; int ctcss; } sig_t;
+typedef struct { double mhz, dbm; int ctcss; uint64_t at; } sig_t;
 static sig_t sig[16]; static int sig_n;
 
 void hal_init(void) {}
@@ -80,7 +81,8 @@ uint16_t bk_read(uint8_t r)
         case 0x02: return irq_latched;
         case 0x0C: {
             const uint16_t v = raw_rssi(&s);
-            const bool open = s >= 0 && v >= reg[0x78] >> 8;
+            const uint64_t from = s >= 0 && sig[s].at > tuned_at ? sig[s].at : tuned_at;
+            const bool open = s >= 0 && v >= reg[0x78] >> 8 && now_us - from >= 130000;
             uint16_t o = (irq != 0) | open << 1;
             if (open && sig[s].ctcss && abs(ctc_word - (int)(sig[s].ctcss * 2.0649 + .5)) <= 2) o |= 1 << 10;
             return o;
@@ -91,7 +93,8 @@ uint16_t bk_read(uint8_t r)
         case 0x67: return raw_rssi(0);
         case 0x68: for (int i = 0; i < sig_n; i++) if (sig[i].ctcss && fabs(freq / 1e5 - sig[i].mhz) < .006) return (int)(sig[i].ctcss * 2.0649 + .5); return 0x8000;
         case 0x69: return 0x8000;
-        case 0x63: return 20;
+        case 0x63: level(&s); return s >= 0 && reg[0x30] & 1 ? 9 : 90 + rand() % 40;
+        case 0x65: level(&s); return s >= 0 && reg[0x30] & 1 ? 24 + rand() % 10 : 74 + rand() % 6;
         case 0x64: return 900;
         case 0x5F: { uint16_t w = 0; if (fifo_r < fifo_n) { w = fifo[fifo_r] | fifo[fifo_r + 1] << 8; fifo_r += 2; } return w; }
         default: return reg[r & 127];
@@ -101,6 +104,7 @@ void bk_write(uint8_t r, uint16_t v)
 {
     now_us += 60;
     reg[r & 127] = v;
+    if (r == 0x30 || r == 0x38) tuned_at = now_us;
     if (r == 0x38) freq = (freq & 0xFFFF0000u) | v;
     if (r == 0x39) freq = (freq & 0xFFFF) | (uint32_t)v << 16;
     if (r == 0x07 && !(v >> 13)) ctc_word = v;
@@ -163,7 +167,7 @@ int main(int argc, char **argv)
         else if (sscanf(line, "hold %31s %d", a, &c) == 2) { key = key_of(a); run(c); key = K_NONE; run(80); }
         else if (sscanf(line, "wait %d", &c) == 1) run(c);
         else if (sscanf(line, "ptt %d", &c) == 1) { ptt = c; run(100); }
-        else if (sscanf(line, "sig %lf %lf %d", &x, &y, &c) >= 2) sig[sig_n++] = (sig_t){x, y, c};
+        else if (sscanf(line, "sig %lf %lf %d", &x, &y, &c) >= 2) sig[sig_n++] = (sig_t){x, y, c, now_us};
         else if (sscanf(line, "noise %lf %lf %lf", &nz_lo, &nz_hi, &nz_db) == 3) {}
         else if (!strcmp(line, "nosig")) sig_n = 0;
         else if (sscanf(line, "fsk %1000s", b) == 1) {

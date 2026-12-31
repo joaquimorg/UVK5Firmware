@@ -67,6 +67,17 @@ def test_power_save_sleeps_and_still_hears():
 def test_dual_watch_hears_the_other_vfo():
     assert last(run("long 2\nsig 433.5 -90\nwait 1500\nstate\n"))["reg"] == 43350000
 
+def delays(setup, sig, n=14):
+    """Time from a signal appearing to audio, for signals arriving at different moments."""
+    out = []
+    for i in range(n):
+        L = run(setup + "wait %d\nsig %s -80\n" % (12000 + i * 37, sig) + "wait 10\nstate\n" * 60)
+        s = [x["spk"] for x in states(L)]; out.append(10 * (s.index("1") + 1) if "1" in s else 9999)
+    return out
+def test_squelch_opens_quickly():
+    for name, setup, sig, limit in (("plain", "tap MENU\n" + "tap *\n"*3 + "tap DOWN\n"*4 + "tap MENU\ntap UP\ntap MENU\ntap EXIT\n", "145.5", 60),
+                                    ("power save", "", "145.5", 260), ("dual watch, this VFO", "long 2\n", "145.5", 160), ("dual watch, other VFO", "long 2\n", "433.5", 160)):
+        d = delays(setup, sig); print("     %-22s %d to %d ms" % (name, min(d), max(d))); assert max(d) <= limit, (name, d)
 def test_radar_stops_on_busy_channel_and_menu_long_keeps_it():
     s = states(run("tap *\nwait 1500\nsig 433.5 -80\nwait 1500\nstate\nshot radar_listen\nlong MENU\nwait 200\nstate\n"))
     assert s[0]["spk"] == "1" and s[0]["reg"] == "43350000" and s[1]["ch"] == "3" and s[1]["scr"] == "0"
