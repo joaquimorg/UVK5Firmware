@@ -27,6 +27,7 @@ static bool     tail, heard;       // heard: stay on a VFO for a while after it 
 static uint8_t  am_idx;
 static const uint8_t *lim = sql_tab[0];   // squelch limits for the tuned band
 static uint8_t  strong;
+static uint16_t vox_on[10], vox_off[10];
 static uint32_t hold;
 
 enum { G_RX = 0, G_PA = 1, G_UHF = 3, G_VHF = 4, G_RED = 5, G_GREEN = 6 };
@@ -190,6 +191,13 @@ static void rx_program(const vfo_t *v)
     if (v->rx_type != CODE_TYPE_DIGITAL && v->rx_type != CODE_TYPE_REVERSE_DIGITAL)
         bk_write(0x07, 1u << 13 | 462);              // CTC2: 55 Hz squelch tail
     bk_write(0x31, bk_read(0x31) & ~0x000E);         // no scrambler, VOX or compander
+    if (ext.vox) {                                   // voice detector, thresholds from the factory calibration
+        const uint8_t i = (5 - ext.vox) * 2;
+        bk_write(0x46, 0xA000 | (vox_on[i] & 0x7FF));
+        bk_write(0x79, 0x1800 | (vox_off[i] & 0x7FF));
+        bk_write(0x7A, 0x289A);
+        bk_write(0x31, bk_read(0x31) | 4);
+    }
     bk_write(0x24, 0);                               // no DTMF decoder
     bk_agc(v->mod == MOD_AM);
     bk_write(0x3D, v->mod == MOD_USB ? 0 : 0x2AAB);
@@ -231,6 +239,11 @@ void radio_init(void)
     hal_ee_read(0x1F88, c, 8);
     if (c[6] < 64) af_vol = c[6];
     if (c[7] < 16) af_dac = c[7];
+    for (int i = 0; i < 10; i++) {
+        hal_ee_read(0x1F50 + i * 2, &vox_on[i], 2);
+        hal_ee_read(0x1F68 + i * 2, &vox_off[i], 2);
+        if (vox_on[i] > 0x7FF || vox_off[i] > vox_on[i]) { vox_on[i] = 30 + i * 20; vox_off[i] = 20 + i * 20; }
+    }
     radio_squelch_reload();
     rxv = cfg.cur;
     radio_retune();
@@ -295,7 +308,8 @@ static void rx_poll(void)
     }
     if (open || msg_receiving() || sq) { quiet_since = now; return; }
     if (seen != NOTHING && now - hop_at < 250) return;                 // something there: give the chip time to decide
-    if (cfg.dual && !msg_expecting() && now - hop_at >= 40 && now - quiet_since >= (heard ? 3000u : 40u)) {
+    if (ext.vox && st & 4) return;                                      // somebody talks into this radio
+    if (cfg.dual && !msg_expecting() && now - hop_at >= (ext.vox ? 120u : 40u) && now - quiet_since >= (!heard ? 40u : ext.reply ? 5000u : 3000u)) {
         heard = false;
         rxv ^= 1;
         rx_program(&vfo[rxv]);
@@ -303,7 +317,7 @@ static void rx_poll(void)
         hop_at = now;
         return;
     }
-    if (cfg.save && !cfg.dual && !link_active() && !msg_busy() && now - quiet_since >= 10000) {
+    if (cfg.save && !ext.vox && !cfg.dual && !link_active() && !msg_busy() && now - quiet_since >= 10000) {
         bk_write(0x30, 0);
         bk_write(0x37, 0x1D00);
         bk_gpio(G_RX, false);
@@ -394,7 +408,8 @@ uint8_t radio_tx_start_on(uint8_t which)
 
 // Notes, on the air while transmitting or on the speaker only. The chip needs its tone
 // generator running before the path that carries it, so notes are keyed with the mute.
-enum { MUTE = 0xBB20, UNMUTE = 0x3B20, GAIN_AIR = 66, GAIN_SPEAKER = 28, SETTLE = 40 };
+enum { MUTE = 0xBB20, UNMUTE = 0x3B20, GAIN_AIR = 66, SETTLE = 40 };
+static uint8_t speaker_gain(uint8_t vol) { static const uint8_t g[6] = {28, 6, 14, 28, 56, 110}; return g[vol > 5 ? 0 : vol]; }
 
 static bool notes_begin(bool air, uint8_t gain, uint16_t settle)
 {
@@ -409,7 +424,7 @@ static bool notes_begin(bool air, uint8_t gain, uint16_t settle)
     hal_delay_ms(settle);                                 // the audio amplifier needs time to wake up
     return true;
 }
-bool radio_notes_begin(bool air) { return notes_begin(air, air ? GAIN_AIR : GAIN_SPEAKER, air ? 20 : SETTLE); }
+bool radio_notes_begin(bool air) { return notes_begin(air, air ? GAIN_AIR : speaker_gain(ext.beep_vol), air ? 20 : SETTLE); }
 
 bool radio_note(uint16_t hz, uint16_t ms, bool air)
 {
@@ -477,8 +492,10 @@ void radio_click(uint16_t hz)
 {
     if (msg_expecting()) return;
     radio_wake();
-    radio_try_tone(hz, 60, SETTLE, GAIN_SPEAKER);       // chosen by ear: 25 ms cannot be heard on the radio
+    radio_try_tone(hz, 60, SETTLE, speaker_gain(ext.beep_vol));       // chosen by ear: 25 ms cannot be heard on the radio
 }
+
+void radio_volume_sample(uint8_t vol) { radio_try_tone(1000, 120, SETTLE, speaker_gain(vol)); }
 
 // --- direct control ----------------------------------------------------------
 
@@ -523,6 +540,15 @@ void radio_listen_gate(bool open)
     vfo_t v = {.mod = direct_mod};
     audio(&v, open);
 }
+
+// Parked on the other VFO after a call, and allowed to transmit there.
+bool radio_answering(void)
+{
+    return ext.reply && cfg.dual && !radio_owned && rxv != cfg.cur && heard && radio_state != RS_TX
+        && vfo[rxv].mod == MOD_FM && radio_tx_allowed(radio_tx_freq(&vfo[rxv]));
+}
+
+bool radio_voice(void) { return ext.vox && bk_read(0x0C) & 4; }
 
 bool radio_carrier(void) { return carrier(bk_read(0x0C), glance()); }
 

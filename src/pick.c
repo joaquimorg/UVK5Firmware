@@ -73,6 +73,7 @@ static void k_key(uint8_t k, uint8_t ev)
     else if (step == 1) cur_i = 0;
     else if (step == -1) cur_i = count - 1;
     if (opt == O_BRIGHT) hal_backlight(cur_i + 1);        // see it before choosing it
+    if (opt == O_BVOL && ev == EV_TAP) { ui_draw_now(); radio_volume_sample(cur_i + 1); }
     if (opt == O_ROGER && ev == EV_TAP) { ui_draw_now(); roger_play(cur_i, false); }        // and hear it
 }
 

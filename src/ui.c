@@ -91,6 +91,7 @@ void ui_status(const char *title)
     }
     if (cfg.lock) { gfx_box(x - 4, 3, 5, 3, SET); gfx_box(x - 3, 1, 3, 1, SET); gfx_px(x - 3, 2, SET); gfx_px(x - 1, 2, SET); x -= 8; }
     if (link_active()) { gfx_small_right(x, 1, "PC"); x -= gfx_small_width("PC") + 4; }
+    if (ext.vox) { gfx_small_right(x, 1, "VOX"); x -= gfx_small_width("VOX") + 4; }
     if (cfg.dual) { gfx_small_right(x, 1, "A+B"); x -= gfx_small_width("A+B") + 4; }
 }
 
@@ -145,13 +146,50 @@ void diary_feed(uint32_t f, uint8_t ch, int16_t dbm, bool open)
     was = open;
 }
 
+static const char *const why[] = {"", "TX not allowed", "TX is FM only", "Low battery", "Channel busy", "PC is writing"};
+static bool     voxing;               // this transmission was started by voice
+static uint32_t noisy_at;             // when our own speaker last made a sound
+
+// The answer goes where the call came from, and the conversation stays there.
+static uint8_t talk(void)
+{
+    if (radio_answering()) { cfg.cur = rxv; store_dirty(); }
+    return radio_tx_start();
+}
+
+static void vox_tick(void)
+{
+    static const uint16_t hold[3] = {500, 1000, 2000};
+    static uint32_t voice_at;
+    static bool armed;
+    const uint32_t now = hal_ms();
+    if (radio_state != RS_TX) voxing = false;
+    if (!ext.vox) return;
+    if (voxing) {
+        if (radio_voice()) voice_at = now;
+        else if (now - voice_at > hold[ext.vox_hold]) { radio_tx_stop(); voxing = false; dirty = true; }
+        return;
+    }
+    if (radio_state != RS_IDLE) noisy_at = now;
+    // only on the main screen, and never because the radio heard itself
+    if (cur != &scr_home || cfg.lock || fm_playing() || msg_busy() || now - noisy_at < 700) { armed = false; return; }
+    if (!radio_voice()) { armed = true; return; }
+    if (!armed) return;
+    armed = false;
+    ui_light();
+    const uint8_t e = talk();
+    if (e) ui_toast(why[e]);
+    else { voxing = true; voice_at = hal_ms(); }
+    dirty = true;
+}
+
 static void ptt_edge(bool on)
 {
-    static const char *const why[] = {"", "TX not allowed", "TX is FM only", "Low battery", "Channel busy", "PC is writing"};
     ui_light();
+    if (on && voxing) { voxing = false; return; }         // the key takes over a transmission started by voice
     if (!on) { radio_tx_stop(); dirty = true; return; }
     if (radio_owned) { ui_go(&scr_home); return; }        // leave the sweep first, transmit on the next press
-    const uint8_t e = radio_tx_start();
+    const uint8_t e = talk();
     if (e) ui_toast(why[e]);
     if (cur != &scr_msg) ui_go(&scr_home);
     dirty = true;
@@ -177,6 +215,7 @@ void ui_tick(void)
 
     if (keys_ptt() != ptt) { ptt = !ptt; ptt_edge(ptt); }
     const uint8_t click = keys_click();
+    if (click) noisy_at = now;
     if (click && cfg.beep & 2 && !cfg.lock) radio_click(click == 2 ? 1500 : 1000);
     while (keys_next(&k, &ev)) {
         const bool dark = !lit && cfg.light;
@@ -194,6 +233,7 @@ void ui_tick(void)
         (void)dark;
         cur->key(k, ev);
     }
+    vox_tick();
     if (cur->tick) cur->tick();
     if (!radio_owned && now - feed_at >= 100) {
         feed_at = now;

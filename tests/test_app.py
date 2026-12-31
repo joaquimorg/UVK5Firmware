@@ -76,7 +76,7 @@ def delays(setup, sig, n=14):
         s = [x["spk"] for x in states(L)]; out.append(10 * (s.index("1") + 1) if "1" in s else 9999)
     return out
 def test_squelch_opens_quickly():
-    for name, setup, sig, limit in (("plain", "tap MENU\n" + "tap *\n"*3 + "tap DOWN\n"*4 + "tap MENU\ntap UP\ntap MENU\ntap EXIT\n", "145.5", 60),
+    for name, setup, sig, limit in (("plain", "tap MENU\n" + "tap *\n"*3 + "tap DOWN\n"*5 + "tap MENU\ntap UP\ntap MENU\ntap EXIT\n", "145.5", 60),
                                     ("power save", "", "145.5", 260), ("dual watch, this VFO", "long 2\n", "145.5", 160), ("dual watch, other VFO", "long 2\n", "433.5", 160)):
         d = delays(setup, sig); print("     %-22s %d to %d ms" % (name, min(d), max(d))); assert max(d) <= limit, (name, d)
 def test_radar_stops_on_busy_channel_and_menu_long_keeps_it():
@@ -99,6 +99,8 @@ def test_palette_frequencies():
     for q, f in (("1455", 14550000), ("145500", 14550000), ("446006", 44600625), ("43350", 43350000), ("28*5", 2850000),
                  ("1296*2", 129620000), ("145562", 14556250), ("145600", 14560000), ("145587", 14558750)):
         s = last(run(typ(q) + "tap MENU\nwait 100\nstate\n")); assert s["rx"] == f and s["scr"] == 0, (q, s["rx"])
+def test_three_digits_prefer_names_over_frequencies():
+    assert last(run(typ("869") + "tap MENU\nstate\n"))["scr"] == 10 and last(run(typ("446") + "tap MENU\nwait 100\nstate\n"))["rx"] == 44600000
 def test_palette_channel_number_and_name():
     assert last(run(typ("4") + "tap MENU\nwait 100\nstate\n"))["ch"] == 3
     assert last(run(typ("242") + "tap MENU\nwait 100\nstate\n"))["ch"] == 0     # CHA...
@@ -140,11 +142,44 @@ def test_key_beep():
     L = run(on + "hold 1 30\nhold 4 30\nhold 5 30\nhold 5 30\nhold 2 30\nhold 5 30\ntap MENU\nstate\n"); assert last(L)["rx"] == 14552500, last(L)["rx"]   # quick typing
     L = run(on + "wait 15000\ntap UP\nstate\n"); assert len(tones(L)) == base + 1                                             # also from sleep
     assert not any(l.startswith("PA") for l in L)
+REPLY = typ("3825") + "tap DOWN\n" * 1 + "tap DOWN\ntap MENU\ntap DOWN\ntap MENU\n" + "tap EXIT\n" * 5
+def test_dual_reply():
+    call = "long 2\nwait 4000\nsig 433.5 -80\nwait 1500\nnosig\n"
+    pa = lambda L: [int(l.split("f=")[1]) for l in L if l.startswith("PA")]
+    ptt = "ptt 1\nwait 400\nptt 0\nwait 200\nstate\n"
+    assert pa(run(call + "wait 500\n" + ptt)) == [14550000]                                       # off: the selected VFO, as always
+    L = run(REPLY + call + "wait 500\nshot reply_b\n" + ptt + "wait 300\n" + ptt); assert pa(L) == [43350000] * 2 and last(L)["cur"] == 1   # and it stays there
+    L = run(REPLY + call + "wait 6000\nshot standby\n" + ptt); assert pa(L) == [14550000] and last(L)["cur"] == 0                       # too late
+    L = run(REPLY + call + "wait 500\ntap EXIT\ntap EXIT\n" + ptt); assert pa(L) == [14550000]                                          # the user moved on
+    L = run(REPLY + "tap EXIT\n" + typ("446006") + "tap MENU\ntap EXIT\n" + call.replace("433.5", "446.00625") + "wait 500\n" + ptt)
+    assert pa(L) == [14550000] and last(L)["cur"] == 0                                             # not allowed there: never promised, never sent
+    L = run(REPLY + call + "wait 500\nlong 9\ntap DOWN\ntap MENU\n"); assert fsk(L) and pa(L) == [14550000]                              # messages go to the selected VFO
+VOX = typ("869") + "tap MENU\n" + "tap DOWN\n" * 3 + "tap MENU\n" + "tap EXIT\n" * 4
+def test_vox_transmits_while_talking_and_stops_after():
+    s = states(run(VOX + "wait 1000\nstate\nvoice 1\nwait 300\nstate\nshot vox\nwait 1500\nvoice 0\nwait 300\nstate\nvoice 1\nwait 200\nvoice 0\nwait 300\nstate\nwait 700\nstate\n"))
+    assert [x["rs"] for x in s] == ["0", "2", "2", "2", "0"] and s[4]["pa"] == "0", [x["rs"] for x in s]
+def test_vox_stays_quiet_when_it_should():
+    off = states(run("wait 1000\nvoice 1\nwait 900\nstate\n")); assert off[0]["pa"] == "0"                               # not enabled
+    for name, s in (("over a conversation", "sig 145.5 -80\nwait 500\nvoice 1\nwait 900\nstate\n"), ("in the menu", "tap MENU\nwait 1000\nvoice 1\nwait 900\nstate\n"),
+                    ("right after a conversation", "sig 145.5 -80\nwait 900\nvoice 1\nnosig\nwait 400\nstate\n"), ("in the radar", "tap *\nwait 1500\nvoice 1\nwait 900\nstate\n"),
+                    ("outside the bands", typ("446006") + "tap MENU\nwait 1000\nvoice 1\nwait 900\nstate\n"), ("keys locked", "long F\nwait 1000\nvoice 1\nwait 900\nstate\n")):
+        L = run(VOX + s); assert last(L)["pa"] == 0 and not any(l.startswith("PA") for l in L), name
+    s = states(run(VOX + "wait 1000\nvoice 1\nwait 125000\nstate\nwait 3000\nstate\n")); assert [x["pa"] for x in s] == ["0", "0"]    # stuck open: the time limit ends it for good
+def test_ptt_takes_over_from_vox():
+    s = states(run(VOX + "wait 1000\nvoice 1\nwait 300\nptt 1\nvoice 0\nwait 1500\nstate\nptt 0\nwait 100\nstate\n")); assert [x["rs"] for x in s] == ["2", "0"]
+def test_vox_with_dual_watch():
+    assert last(run(VOX + "long 2\nwait 5000\nvoice 1\nwait 400\nstate\n"))["rs"] == 2
+def test_beep_volume_is_heard_kept_and_defaults_for_older_settings():
+    out = os.path.join(TMP, "vol.bin"); go = typ("233") + "tap DOWN\ntap DOWN\ntap MENU\n"
+    L = run(go + "tap DOWN\ntap DOWN\ntap MENU\n" + "tap EXIT\n" * 6 + "wait 3000\nsave %s\n" % sim.wslpath(out)); g = [int(l.split()[3]) for l in L if l.startswith("TONE")]
+    b = bytearray(open(out, "rb").read()); assert g == [56, 110] and b[0x1C22] == 5, (g, b[0x1C22])
+    b[0x1C22:0x1C28] = bytes(6); old = os.path.join(TMP, "old.bin"); open(old, "wb").write(b)
+    assert [int(l.split()[3]) for l in run(go + "tap UP\n", old) if l.startswith("TONE")] == [14]
 def test_every_setting_opens_and_every_choice_can_be_reached():
     s = "tap MENU\ntap *\ntap *\n"
-    for i in range(29): s += "tap MENU\n" + ("tap UP\n" if i % 2 else "tap DOWN\n" * 3) + "shot set%d\ntap EXIT\ntap DOWN\n" % i
+    for i in range(33): s += "tap MENU\n" + ("tap UP\n" if i % 2 else "tap DOWN\n" * 3) + "shot set%d\ntap EXIT\ntap DOWN\n" % i
     L = run(s + "state\n"); assert last(L)["scr"] == 1 and last(L)["writes"] == 0
-    del SHOTS[-29:]; sim.sheet([l for l in L if l.startswith("SHOT")], os.path.join(ROOT, "build", "settings.png"), 6, 2)
+    del SHOTS[-33:]; sim.sheet([l for l in L if l.startswith("SHOT")], os.path.join(ROOT, "build", "settings.png"), 6, 2)
 
 # --- transmitting ----------------------------------------------------------------------------
 def test_ptt_transmits_only_inside_the_band_plan():

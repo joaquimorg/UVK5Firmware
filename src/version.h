@@ -4,7 +4,7 @@
 #ifndef VERSION_H
 #define VERSION_H
 #define NAME "UVKx-FW"
-#define VERSION_NUMBER "0.15"
+#define VERSION_NUMBER "0.17"
 #define VERSION NAME " " VERSION_NUMBER        // at most 15 characters, sent to PC tools
 #define COPYRIGHT "(c) 2026 joaquim.org"
 #endif

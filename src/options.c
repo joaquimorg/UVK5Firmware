@@ -19,6 +19,8 @@ static const char *const lights[] = {"off", "5 s", "10 s", "20 s", "1 min", "alw
 static const char *const saves[] = {"off", "normal", "max"};
 static const char *const plans[] = {"RX only", "HAM", "HAM+PMR", "PMR"};
 static const char *const homes[] = {"Focus", "A / B"};
+static const char *const voxes[] = {"off", "1", "2", "3", "4", "5"};
+static const char *const holds[] = {"0.5", "1", "2"};
 static const char *const lists[] = {"all", "1", "2", "3"};
 
 // Plain byte settings; anything unusual is handled in the functions below.
@@ -38,12 +40,16 @@ static const struct { const char *name; uint8_t *p; uint8_t lo, hi; const char *
     [O_L3]     = {"In list 3", 0, 0, 1, on_off, 0, "Radar key 3 scans this list"},
     [O_SQL]    = {"Squelch", &cfg.squelch, 0, 9, 0, 0, "0 open, 9 strong signals only"},
     [O_DUAL]   = {"Dual watch", &cfg.dual, 0, 1, on_off, 0, "Listen to A and B in turns"},
+    [O_REPLY]  = {"Dual reply", &ext.reply, 0, 1, on_off, 0, "PTT answers the VFO just heard"},
     [O_LIGHT]  = {"Backlight", &cfg.light, 0, 5, lights, 0, "How long the display stays lit"},
     [O_BRIGHT] = {"Brightness", &cfg.bright, 1, 10, 0, 0, "Backlight level"},
     [O_SAVE]   = {"Power save", &cfg.save, 0, 2, saves, 0, "Sleep between short listens"},
     [O_TOT]    = {"TX limit", &cfg.tot, 1, 5, 0, "min", "Stops a stuck transmission"},
     [O_TXPLAN] = {"TX bands", &cfg.txplan, 0, 3, plans, 0, "Where transmitting is allowed"},
     [O_MIC]    = {"Mic gain", &cfg.mic, 0, 4, 0, 0, "Raise if you sound quiet"},
+    [O_VOX]    = {"VOX", &ext.vox, 0, 5, voxes, 0, "Talk to transmit. 5 hears whispers"},
+    [O_VOXT]   = {"VOX hold", &ext.vox_hold, 0, 2, holds, "s", "Keeps sending between words"},
+    [O_BVOL]   = {"Beep volume", &ext.beep_vol, 1, 5, 0, 0, "Keys, alerts and previews"},
     [O_ROGER]  = {"Roger beep", &cfg.roger, 0, ROGER_N - 1, roger_names, 0, "Sent when you release PTT"},
     [O_BEEP]   = {"Alert sound", &cfg.beep, 0, 1, on_off, 0, "Sound for new messages"},
     [O_KEYS]   = {"Key beep", 0, 0, 1, on_off, 0, "Higher when a hold counts"},
@@ -115,7 +121,7 @@ void opt_set(uint8_t o, int i)
         default: *ptr(o) = opts[o].lo + i;
     }
     if (o == O_SQL) radio_squelch_reload();
-    if (o < O_SQL || o == O_SQL || o == O_DUAL || o == O_MIC) radio_retune();
+    if (o < O_SQL || o == O_SQL || o == O_DUAL || o == O_MIC || o == O_VOX) radio_retune();
     if (o == O_BRIGHT) hal_backlight(cfg.bright);
     store_dirty();
 }

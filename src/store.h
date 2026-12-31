@@ -51,6 +51,16 @@ typedef struct {
     uint16_t crc;
 } cfg_t;                    // 34 -> stored in 40 bytes
 
+// Later additions, in the bytes after cfg. Zero, as older versions left them, means "default".
+typedef struct {
+    uint8_t beep_vol;       // 1..5
+    uint8_t vox;            // 0 off, 1..5, higher hears softer voices
+    uint8_t vox_hold;       // index: 0.5 s, 1 s, 2 s
+    uint8_t reply;          // with dual watch, PTT answers the VFO just heard
+    uint8_t spare[2];
+} ext_t;                    // 6
+extern ext_t ext;
+
 enum { TXP_OFF, TXP_HAM, TXP_HAM_PMR, TXP_PMR, TXP_N };
 
 extern cfg_t cfg;

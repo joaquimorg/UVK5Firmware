@@ -35,6 +35,9 @@ void radio_tone(uint16_t hz, uint16_t ms);   // over the air, while transmitting
 bool radio_notes_begin(bool air);  // air: while transmitting, else speaker only
 bool radio_note(uint16_t hz, uint16_t ms, bool air);     // false when a key cut a preview short
 void radio_notes_end(bool air);
+bool radio_answering(void);        // PTT now goes to the other VFO, the one just heard
+bool radio_voice(void);            // the voice detector hears the microphone
+void radio_volume_sample(uint8_t vol);
 bool radio_try_tone(uint16_t hz, uint16_t ms, uint16_t settle, uint8_t gain);
 void radio_click(uint16_t hz);     // key beep, silent whenever it would disturb reception
 void radio_wake(void);             // postpone power save

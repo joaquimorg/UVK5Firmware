@@ -141,6 +141,7 @@ static void home_status(void)
     char b[24], *p;
     if (radio_state == RS_TX) { p = s_str(b, "TRANSMIT "); talk_time(p); }
     else if (radio_state == RS_RX) { p = s_str(b, radio_monitor ? "MONITOR " : "RECEIVE "); s_smeter(p, radio_level); }
+    else if (radio_answering()) s_str(b, cfg.cur ? "REPLY A" : "REPLY B");
     else {
         p = s_str(b, cfg.cur ? "B" : "A");
         if (V.ch != CH_NONE) { *p++ = ' '; p = s_int(p, V.ch + 1); }
@@ -167,7 +168,7 @@ static void last_heard(int y)
 static void draw_focus(void)
 {
     char b[24];
-    const bool other = rxv != cfg.cur && radio_state == RS_RX, busy = radio_state == RS_RX || radio_state == RS_TX;
+    const bool other = (rxv != cfg.cur && radio_state == RS_RX) || radio_answering(), busy = radio_state == RS_RX || radio_state == RS_TX;
     const vfo_t *v = &vfo[other ? !cfg.cur : cfg.cur];
     const uint32_t f = radio_state == RS_TX ? radio_tx_freq(v) : radio_rx_freq(v);
     if (v->ch == CH_NONE) s_freq(b, f, 5); else title_of(v, b);
@@ -261,7 +262,7 @@ static void draw_cards(void)
 static void h_draw(void)
 {
     if (cfg.home == 1) {                                  // the card already says which channel and how strong
-        ui_status(radio_state == RS_TX ? "TRANSMIT" : radio_state == RS_RX ? radio_monitor ? "MONITOR" : "RECEIVE" : "STANDBY");
+        ui_status(radio_state == RS_TX ? "TRANSMIT" : radio_state == RS_RX ? radio_monitor ? "MONITOR" : "RECEIVE" : radio_answering() ? cfg.cur ? "REPLY A" : "REPLY B" : "STANDBY");
         draw_cards();
     } else { home_status(); draw_focus(); }
 }

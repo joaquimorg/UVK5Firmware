@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.15, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Status: 0.17, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -109,7 +109,23 @@ may be missed, because it gives little warning before them.
 | | FM radio | heard log | dual watch | channel / frequency | find frequency | spectrum | power | radar | reverse | messages |
 
 *Key beep* sounds when a key goes down, and higher when a hold counts. It stays silent while the radio is receiving or
-sweeping, so it never costs you a word. While transmitting, Side 1 sends a 1750 Hz burst.
+sweeping, so it never costs you a word. *Beep volume* sets the level of every beep on the speaker. While transmitting, Side 1 sends a 1750 Hz burst.
+
+## Dual watch
+
+*Dual watch* listens to both VFOs in turns and stays for a few seconds where it heard somebody. PTT transmits on the
+selected VFO, whichever you heard. With *Dual reply* on, PTT within five seconds of a call answers it on the VFO it came
+from, which becomes the selected one. While that is so, the top line says REPLY A or REPLY B.
+
+## VOX
+
+With *VOX* on, talking is enough to transmit. 1 needs a loud voice, 5 hears whispers. *VOX hold* is how long it keeps
+transmitting after the last word. Leave a moment before the first one, because it takes a voice to open. PTT works as
+usual and takes over at any time.
+
+It only acts on the main screen with the keys unlocked, inside the chosen *TX bands*, and never while the radio is
+receiving or has just made a sound, so it cannot answer itself. *TX limit* ends a transmission that noise keeps open, and it
+starts again only after a silence. While VOX is on the radio does not go into power save.
 
 ## Safety
 
@@ -158,7 +174,7 @@ The name, version and copyright are defined in `src/version.h`.
 
 ## Not included
 
-VOX, DTMF, scrambling, voice prompts and alarms. The interface is in English only for now.
+DTMF, scrambling, voice prompts and alarms. The interface is in English only for now.
 
 ## Licence
 

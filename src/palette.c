@@ -90,10 +90,10 @@ static void search(void)
     if (dot) return;
     for (unsigned i = 0; i < N_OF(apps); i++) if (match(apps[i].name)) add(P_APP, i);
     if (qn >= 2) for (int i = 0; i < CH_MAX; i++) if (ch_valid(i) && ch_name(i)[0] && match(ch_name(i))) add(P_CH, i);
-    if (qfreq && qn == 3) add(P_FREQ, 0);
     if (!qn) for (unsigned i = 0; i < N_OF(acts); i++) add(P_ACT, i);
     for (int i = 0; i < O_N; i++) if (match(opt_name(i))) add(P_OPT, i);
     if (qn) for (unsigned i = 0; i < N_OF(acts); i++) if (match(acts[i])) add(P_ACT, i);
+    if (qfreq && qn == 3) add(P_FREQ, 0);
 }
 
 void palette_open(uint8_t d)

@@ -101,9 +101,9 @@ static void e_draw(void)
     ui_status(ed_title);
     draw_input(&ed, 26);
     gfx_box(0, 38, 128, 1, SET);
+    if (input_pending(&ed)) { draw_keys(&ed, 44); return; }
     gfx_small(0, 47, "MENU save    F erase");
     gfx_small(0, 57, "* numbers    EXIT cancel");
-    draw_keys(&ed, 44);
 }
 const screen_t scr_edit = {0, 0, e_key, ui_redraw, e_draw};
 
@@ -303,6 +303,7 @@ static bool    fm_on;
 static int8_t  fm_seek;
 static uint32_t fm_at;
 
+bool fm_playing(void) { return fm_on; }
 static void fm_enter(void) { fm_on = true; fm_seek = 0; if (cfg.fm < 875 || cfg.fm > 1080) cfg.fm = 1000; hal_fm(cfg.fm); }
 static void fm_step(int8_t d) { cfg.fm = cfg.fm + d > 1080 ? 875 : cfg.fm + d < 875 ? 1080 : cfg.fm + d; hal_fm(cfg.fm); store_dirty(); }
 static void fm_tick(void)

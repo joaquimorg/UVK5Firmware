@@ -29,6 +29,7 @@ void ui_message_arrived(void);
 uint8_t ui_screen_id(void);
 void ui_light(void);
 
+bool fm_playing(void);
 void palette_open(uint8_t digit);            // K_NONE for an empty query
 void pick_open(uint8_t option, const screen_t *from);
 void edit_open(const char *title, char *buf, uint8_t max, void (*done)(void));

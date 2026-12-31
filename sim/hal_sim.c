@@ -22,7 +22,7 @@ static uint32_t freq;
 static uint16_t irq, irq_latched, ctc_word;
 static uint8_t  fifo[64]; static int fifo_n, fifo_r;
 static uint8_t  txf[64];  static int tx_n;
-static uint8_t  key = K_NONE; static bool ptt, spk, torch;
+static uint8_t  key = K_NONE; static bool ptt, spk, torch, voice;
 static uint8_t  light; static uint16_t fmf;
 static uint8_t  ub[4096]; static int ub_r, ub_w;
 static int      tx_illegal;
@@ -90,7 +90,7 @@ uint16_t bk_read(uint8_t r)
             const uint16_t v = raw_rssi(&s);
             const uint64_t from = s >= 0 && sig[s].at > tuned_at ? sig[s].at : tuned_at;
             const bool open = s >= 0 && v >= reg[0x78] >> 8 && now_us - from >= 130000;
-            uint16_t o = (irq != 0) | open << 1;
+            uint16_t o = (irq != 0) | open << 1 | (voice && reg[0x31] & 4) << 2;
             if (open && sig[s].ctcss && abs(ctc_word - (int)(sig[s].ctcss * 2.0649 + .5)) <= 2) o |= 1 << 10;
             return o;
         }
@@ -126,7 +126,7 @@ void bk_write(uint8_t r, uint16_t v)
     static bool tone_path;
     if (r == 0x30) tone_path = (v == 0x0302 || v == 0xC3FA) && reg[0x70] & 0x8000;
     if (r == 0x70 && !(v & 0x8000)) tone_path = false;
-    if (r == 0x50 && !(v & 0x8000) && tone_path && (reg[0x36] >> 8 || spk)) printf("TONE %d %s\n", (int)(reg[0x71] / 10.32444 + .5), reg[0x36] >> 8 ? "air" : "speaker");
+    if (r == 0x50 && !(v & 0x8000) && tone_path && (reg[0x36] >> 8 || spk)) printf("TONE %d gain %d %s\n", (int)(reg[0x71] / 10.32444 + .5), reg[0x70] >> 8 & 127, reg[0x36] >> 8 ? "air" : "speaker");
     if (r == 0x36 && v >> 8) {                                       // amplifier biased: a real transmission
         printf("PA bias=%d f=%u\n", v >> 8, freq);
         if (!radio_tx_allowed(freq)) { tx_illegal++; printf("ILLEGAL TX\n"); }
@@ -181,6 +181,7 @@ int main(int argc, char **argv)
         else if (sscanf(line, "ptt %d", &c) == 1) { ptt = c; run(100); }
         else if (sscanf(line, "sig %lf %lf %d", &x, &y, &c) >= 2) sig[sig_n++] = (sig_t){x, y, c, now_us};
         else if (sscanf(line, "noise %lf %lf %lf", &nz_lo, &nz_hi, &nz_db) == 3) {}
+        else if (sscanf(line, "voice %d", &c) == 1) { voice = c; run(20); }
         else if (!strcmp(line, "nosig")) sig_n = 0;
         else if (sscanf(line, "fsk %1000s", b) == 1) {
             memset(air, 0, sizeof(air)); unhex(b, air); air_n = 0; air_mhz = 0; air_at = now_us; run(420);

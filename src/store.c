@@ -13,6 +13,7 @@
 #define EE_CALIB    0x1E00
 
 cfg_t cfg;
+ext_t ext = {.beep_vol = 3};
 bool store_unlocked;
 static uint32_t dirty_at;
 static uint8_t  attrs[CH_MAX];
@@ -176,7 +177,7 @@ void ch_erase(uint8_t ch)
     names[ch][0] = 0;
 }
 
-_Static_assert(sizeof(cfg_t) == 34, "cfg layout");
+_Static_assert(sizeof(cfg_t) == 34 && sizeof(ext_t) == 6, "cfg layout");
 
 static void import_defaults(void)
 {
@@ -184,6 +185,7 @@ static void import_defaults(void)
         .txplan = TXP_HAM, .mic = 2, .resume = 3, .ack = 1, .vch = {CH_NONE, CH_NONE}, .fm = 1000, .spstep = 4};
     uint8_t b[16];
     cfg = d;
+    ext = (ext_t){.beep_vol = 3};
     hal_ee_read(0x0E70, b, 8);                       // squelch of the previous firmware
     if (b[1] <= 9) cfg.squelch = b[1];
     hal_ee_read(0x0EB0, b, 8);                       // its station id
@@ -206,6 +208,11 @@ void store_init(void)
         return;                                      // nothing written until the user changes something
     }
     cfg.call[7] = 0;
+    memcpy(&ext, b + sizeof(cfg), sizeof(ext));
+    if (!ext.beep_vol || ext.beep_vol > 5) ext.beep_vol = 3;
+    if (ext.vox > 5) ext.vox = 0;
+    if (ext.vox_hold > 2) ext.vox_hold = 0;
+    if (ext.reply > 1) ext.reply = 0;
     cfg.cur &= 1;
     if (cfg.home > 1) cfg.home = 0;
     if (cfg.roger >= ROGER_N) cfg.roger = 0;
@@ -236,5 +243,6 @@ void store_tick(void)
     memcpy(b, &cfg, sizeof(cfg));
     cfg.crc = crc16(b, sizeof(cfg) - 2);
     memcpy(b, &cfg, sizeof(cfg));
+    memcpy(b + sizeof(cfg), &ext, sizeof(ext));
     write_n(EE_OWN, b, 40);
 }
