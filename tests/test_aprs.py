@@ -129,6 +129,13 @@ def test_aprs_has_its_own_callsign():
     assert [t[:18] for f, t in sent(L)] == ["CT2AD-7>APZUVK,WID"] and b[0x1C50:0x1C60] == b"CT2AD".ljust(16, b"\0") and b[0xEB0:0xEB6] == b"PMR123" and b[0x1C60:0x1D00] == EE[0x1C60:0x1D00], (sent(L), b[0x1C50:0x1C60])
     assert [t[:7] for f, t in sent(run(OPEN + "long MENU\nwait 3000\n", out))] == ["CT2AD-7"]                                          # after switching off and on
     for call in (b"W1AW", b"G0ABC-10", b"4X1AB", b"CT1AAA-15", b"M0A-1", b"9A1BCD"): e = bytearray(open(out, "rb").read()); e[0x1C50:0x1C60] = call.ljust(16, b"\0"); p = os.path.join(TMP, "c2.bin"); open(p, "wb").write(e); w = call.decode() + ("" if b"-" in call else "-7"); assert [t.split(">")[0] for f, t in sent(run(OPEN + "long MENU\nwait 3000\n", p))] == ([w] if len(call.split(b"-")[0]) > 3 else []), call
+def test_sends_wide_and_at_full_power_whatever_the_vfo_has():
+    pa = lambda L: [l for l in L if l.startswith("PA")]; low = "uart %s\nuart %s\nuart %s\nwait 200\n" % (HELLO, pkt(0x0B03, bytes([1])), pkt(0x0B04, bytes([1])))
+    L = run(low + "state\nptt 1\nwait 300\nptt 0\nwait 1000\n" + OPEN + "long MENU\nwait 3000\ntap EXIT\nstate\n", with_home()); a, b = states(L); assert (a["pwr"], a["bw"]) == ("1", "1") == (b["pwr"], b["bw"])
+    voice, packet = pa(L); assert "bw=3648" in voice and "bw=3628" in packet; bias = [int(x.split("=")[1].split()[0]) for x in (voice, packet)]; full = pa(run("uart %s\nuart %s\nwait 200\nptt 1\nwait 300\nptt 0\n" % (HELLO, pkt(0x0B03, bytes([7])))))[0]
+    assert bias[1] > 10 * bias[0] and bias[1] == int(full.split("=")[1].split()[0]), (voice, packet, full)
+def test_another_radio_with_my_callsign_is_listed():
+    f = aprs.ui("CT1AAA-7", "=3843.75N/00907.50W[UVKx-FW", path=("WIDE1-1", "WIDE2-1")); a, b = [l.split()[2][:80] for l in run(OPEN + "shot a\n" + on_air(bits(f)) + "wait 3000\nshot b\n", with_home()) if l.startswith("SHOT")]; assert a != b
 def test_receives_again_after_sending():
     assert len(texts(run(PC + OPEN + "long MENU\nwait 2500\nuart %s\n" % HELLO + on_air(bits(F)), with_home()))) == 1
 def test_position_waits_for_a_free_channel():

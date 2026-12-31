@@ -108,13 +108,16 @@ the options first. The callsign is apart from the name used in Messages.
 A message goes out up to three times until the other side acknowledges it, and the top line says how far it got. One for
 you opens by itself, sounds if *Alert sound* is on, and is acknowledged if *Msg receipts* is on; the last three are kept
 until the radio is switched off. Nothing else is ever sent unasked. The radio waits for a free channel, stays
-inside your *TX bands* and uses the power of the selected VFO. When a repeater passes your packet on, it says which one.
+inside your *TX bands*, and sends on 25 kHz at full power whatever the VFO has. When a repeater passes your packet on, it says which one.
 **Your position is public:** it is the middle of your locator square, and other stations put it on the internet.
 
 A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of those is
 still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
 
-> Tried on a single radio, and its sensitivity has not been measured. The antenna often picks up more noise indoors than
+> **Known problem:** a radio with this firmware misses most packets sent by another one like it (1 of 12 decoded in a test),
+> although other stations and repeaters do hear it. Being worked on.
+>
+> The sensitivity has not been measured. The antenna often picks up more noise indoors than
 > a distant station can overcome: the level shown while waiting should be near -115 dBm or lower.
 
 ## Messages

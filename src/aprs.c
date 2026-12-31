@@ -110,8 +110,8 @@ static void send(uint8_t slot)
     if (!me(call)) { out[slot].left = 0; return; }
     vfo_defaults(&v, freq());
     v.mod = MOD_FM;
-    v.bw = v.dir = v.rev = v.tx_type = v.rx_type = 0;
-    v.pwr = vfo[cfg.cur].pwr;
+    v.bw = v.dir = v.rev = v.tx_type = v.rx_type = 0;      // 25 kHz, no shift, no tones
+    v.pwr = PWR_N - 1;                                     // whatever the VFO has: a packet has one chance
     sending = (ax25_tx_t){.f = f, .n = ax25_build(f, call, out[slot].info)};
     if (slot == MINE) ui_toast(to[0] ? "Sending message" : "Sending position");      // an answer must not cover what is being read
     ui_draw_now();
@@ -194,9 +194,11 @@ static bool for_me(const report_t *r)
 {
     char call[12], ack[8];
     if (!me(call)) return false;
-    if (!strcmp(r->name, call)) {                                     // a repeater heard me
+    if (!strcmp(r->name, call) && r->via[0]) {           // a repeater heard me; heard directly it is another radio of mine
         static char b[24];
-        if (r->via[0]) { strcpy(helper, r->via); s_str(s_str(b, "Heard by "), helper); ui_toast(b); }
+        strcpy(helper, r->via);
+        s_str(s_str(b, "Heard by "), helper);
+        ui_toast(b);
         return true;
     }
     if (strcmp(r->to, call)) return false;

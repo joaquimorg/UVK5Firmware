@@ -165,7 +165,7 @@ void bk_write(uint8_t r, uint16_t v)
     if (r == 0x50 && !(v & 0x8000) && tone_path && (reg[0x36] >> 8 || spk)) printf("TONE %d gain %d %s\n", (int)(reg[0x71] / 10.32444 + .5), reg[0x70] >> 8 & 127, reg[0x36] >> 8 ? "air" : "speaker");
     if (r == 0x50 && v & 0x8000 && txline_n) { txline[txline_n] = 0; txline_n = 0; printf("AFSK %s @%u\n", txline, freq); }
     if (r == 0x36 && v >> 8) {                                       // amplifier biased: a real transmission
-        printf("PA bias=%d f=%u\n", v >> 8, freq);
+        printf("PA bias=%d bw=%04x f=%u\n", v >> 8, reg[0x43], freq);
         if (!radio_tx_allowed(freq)) { tx_illegal++; printf("ILLEGAL TX\n"); }
     }
 }
