@@ -5,8 +5,8 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.11, in testing.** Reception and message exchange with a UV-KX V1.0 are verified on real radios.
-> Transmitted audio still needs more listening tests.
+> **Status: 0.11, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
 ## Main screen
@@ -118,6 +118,15 @@ While transmitting, Side 1 sends a 1750 Hz burst.
 - Its own settings live only in 0x1C00-0x1CFF. Channels and names keep the usual format, and another firmware finds its
   settings untouched.
 - Use it at your own risk.
+
+## Install
+
+1. Download `uvkx-fw-0.11.packed.bin` from the [releases](https://github.com/joaquimorg/UVK5Firmware/releases).
+2. Back up the EEPROM of your radio, calibration included, and keep the file somewhere safe.
+3. Switch the radio on with PTT held and program the file with [UV-Kx Web tools](https://home.joaquim.org/k5/) or any
+   other K5 programmer that takes packed files. Switch it off and on again.
+
+To go back, program your previous firmware the same way. Channels and settings are where it left them.
 
 ## Build, test, program
 
