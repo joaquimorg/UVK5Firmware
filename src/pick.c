@@ -8,7 +8,8 @@
 #include "ui.h"
 #include "util.h"
 
-enum { ROWS = 5, PITCH = 9, TOP = 10 };
+enum { TOP = 9 };
+static uint8_t  ROWS, PITCH;          // 5 rows of 9 for numbers, 4 of 11 when letters have tails
 static uint8_t  opt, cols, typed_n;
 static int      cur_i, was, count, top_row;
 static char     typed[8];
@@ -25,11 +26,19 @@ void pick_open(uint8_t o, const screen_t *from)
     cur_i = was < 0 ? 0 : was;
     typed_n = 0;
     typed[0] = 0;
-    for (int i = 0; i < count; i++) { opt_label(o, i, b); const int x = gfx_width(b); if (x > w) w = x; }
+    bool tails = false;
+    for (int i = 0; i < count; i++) {
+        opt_label(o, i, b);
+        const int x = gfx_width(b);
+        if (x > w) w = x;
+        if (strpbrk(b, "gjpqy")) tails = true;
+    }
+    ROWS = tails ? 4 : 5;
+    PITCH = tails ? 11 : 9;
     cols = clampi(124 / (w + 10), 1, 4);
     if (count <= ROWS) cols = 1;                          // a short list reads better than a row
     while (cols > 1 && (count + cols - 2) / (cols - 1) <= ROWS) cols--;
-    top_row = clampi(cur_i / cols - 2, 0, 1000);
+    top_row = list_top(cur_i / cols - (ROWS - 1) / 2, cur_i / cols, (count + cols - 1) / cols, ROWS, 0);
     ui_go(&scr_pick);
 }
 
@@ -72,6 +81,7 @@ static void k_key(uint8_t k, uint8_t ev)
     if (n >= 0 && n < count) cur_i = n;
     else if (step == 1) cur_i = 0;
     else if (step == -1) cur_i = count - 1;
+    top_row = list_top(top_row, cur_i / cols, (count + cols - 1) / cols, ROWS, step);
     if (opt == O_BRIGHT) hal_backlight(cur_i + 1);        // see it before choosing it
     if (opt == O_BVOL && ev == EV_TAP) { ui_draw_now(); radio_volume_sample(cur_i + 1); }
     if (opt == O_ROGER && ev == EV_TAP) { ui_draw_now(); roger_play(cur_i, false); }        // and hear it
@@ -101,22 +111,14 @@ static void k_draw(void)
         gfx_small(8, 58, "MENU save    EXIT erase");
         return;
     }
-    const int row = cur_i / cols, rows = (count + cols - 1) / cols;
-    if (row < top_row) top_row = row;
-    if (row >= top_row + ROWS) top_row = row - ROWS + 1;
-    if (top_row > rows - ROWS) top_row = clampi(rows - ROWS, 0, 1000);
-    const int w = (rows > ROWS ? 124 : 128) / cols;
+    const int rows = (count + cols - 1) / cols;
+    const int w = list_bar(TOP + 1, ROWS * PITCH - 2, top_row, rows, ROWS) / cols;
     for (int i = top_row * cols; i < count && i < (top_row + ROWS) * cols; i++) {
         const int x = i % cols * w, y = TOP + (i / cols - top_row) * PITCH;
         opt_label(opt, i, b);
         gfx_text(x + (cols > 2 ? 9 : 11), y + 1, b);
         button(x + 1, y + 1, i == was);
         if (i == cur_i) gfx_box(x, y, w - (cols > 1), PITCH, XOR);
-    }
-    if (rows > ROWS) {                                    // scroll bar
-        const int h = 45 * ROWS / rows < 4 ? 4 : 45 * ROWS / rows;
-        for (int y = TOP; y < TOP + 45; y += 2) gfx_px(126, y, SET);
-        gfx_box(125, TOP + (45 - h) * top_row / (rows - ROWS), 3, h, SET);
     }
     gfx_small(0, 58, opt_help(opt));
 }

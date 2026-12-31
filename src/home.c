@@ -249,13 +249,13 @@ static void folded_card(int i, int y)
     s_freq(b, radio_rx_freq(v), 3);
     if (rxv == i && radio_state == RS_RX) s_smeter(b, radio_level);
     gfx_right(126, y + 1, b);
-    if (rxv == i && radio_state == RS_RX) gfx_box(11, y, 117, 9, XOR);
+    if (rxv == i && radio_state == RS_RX) gfx_box(11, y, 117, 11, XOR);
 }
 
 static void draw_cards(void)
 {
-    if (cfg.cur == 0) { open_card(8); folded_card(1, 47); }
-    else { folded_card(0, 8); open_card(18); }
+    if (cfg.cur == 0) { open_card(8); folded_card(1, 46); }
+    else { folded_card(0, 8); open_card(19); }
     strip(63);
 }
 

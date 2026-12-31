@@ -47,4 +47,11 @@ extern uint8_t diary_n;
 void diary_feed(uint32_t f, uint8_t ch, int16_t dbm, bool open);
 
 char *s_smeter(char *p, int16_t dbm);
+
+// First visible row of a list after the cursor moved to sel. The list runs under a cursor that
+// stays in the middle, so what comes next is always in view; only at the ends does it reach the edge.
+// dir is the way it moved, 0 for a jump.
+int list_top(int top, int sel, int count, int rows, int dir);
+// Where the visible rows are in the whole list, at the right edge. Returns the width left for the list.
+int list_bar(int y, int h, int top, int count, int rows);
 #endif

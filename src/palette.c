@@ -11,10 +11,12 @@
 void home_save_channel(bool rename);
 
 enum { P_FREQ, P_CH, P_APP, P_OPT, P_ACT };
+enum { ROWS = 5, PITCH = 11, TOP = 10 };       // a row holds capitals, tails and a margin on both sides
 typedef struct { uint8_t type, id; } hit_t;
 
 static char    q[10];
 static uint8_t qn, sel, top, hits_n;
+static uint8_t last_sel, last_top;       // where the browsing was left, until the radio is switched off
 static hit_t   hits[96];
 static uint32_t qfreq;
 
@@ -94,6 +96,7 @@ static void search(void)
     for (int i = 0; i < O_N; i++) if (match(opt_name(i))) add(P_OPT, i);
     if (qn) for (unsigned i = 0; i < N_OF(acts); i++) if (match(acts[i])) add(P_ACT, i);
     if (qfreq && qn == 3) add(P_FREQ, 0);
+    if (!qn && last_sel < hits_n) { sel = last_sel; top = last_top; }
 }
 
 void palette_open(uint8_t d)
@@ -124,6 +127,14 @@ static void choose(void)
         case P_APP: ui_go(apps[h.id].s); break;
         case P_OPT: pick_open(h.id, &scr_palette); break;
         case P_ACT:
+            if (h.id == 2 && v->ch != CH_NONE) {          // losing a channel takes a second press
+                static uint32_t asked;
+                static uint8_t which;
+                const bool sure = asked && which == v->ch && hal_ms() - asked < 3000;
+                asked = sure ? 0 : hal_stamp();
+                which = v->ch;
+                if (!sure) { ui_toast("MENU again: delete"); return; }
+            }
             ui_go(&scr_home);
             if (h.id == 0) home_save_channel(false);
             else if (h.id == 1) home_save_channel(true);
@@ -145,6 +156,7 @@ static void p_key(uint8_t k, uint8_t ev)
     if (k == K_UP || k == K_DOWN) {
         if (!hits_n) return;
         sel = k == K_DOWN ? (sel + 1) % hits_n : (sel + hits_n - 1) % hits_n;
+        top = list_top(top, sel, hits_n, ROWS, k == K_DOWN ? 1 : -1);
         return;
     }
     if (ev != EV_TAP) { if (k == K_EXIT) ui_go(&scr_home); return; }
@@ -153,16 +165,35 @@ static void p_key(uint8_t k, uint8_t ev)
         const uint8_t t = tab_of(sel);
         while (sel < hits_n && tab_of(sel) == t) sel++;
         if (sel >= hits_n) sel = 0;
-        top = sel;
+        top = list_top(sel, sel, hits_n, ROWS, 0);
     }
     else if (k == K_STAR && qn && qn < 8 && !strchr(q, '.')) { q[qn++] = '.'; q[qn] = 0; search(); }
     else if (k == K_MENU) choose();
     else if (k == K_EXIT || k == K_F) { if (!qn) ui_go(&scr_home); else { q[--qn] = 0; search(); } }
 }
 
+static void row(int i, int y, int right)
+{
+    char b[28];
+    const hit_t h = hits[i];
+    const char *name = "";
+    b[0] = 0;
+    switch (h.type) {
+        case P_FREQ: s_freq(b, qfreq, 5); name = "Tune"; break;
+        case P_CH:   s_freq(b, ch_freq(h.id), 3); name = ch_name(h.id)[0] ? ch_name(h.id) : "Channel"; break;
+        case P_APP:  name = apps[h.id].name; break;
+        case P_ACT:  name = acts[h.id]; break;
+        case P_OPT:  opt_text(h.id, b); name = opt_name(h.id); break;
+    }
+    gfx_text(2, y, name);
+    const int w = gfx_width(b);
+    if (w) { gfx_box(right - 6 - w, y - 1, w + 6, 10, CLR); gfx_right(right - 3, y, b); }
+}
+
+static void remember(void) { if (!qn) { last_sel = sel; last_top = top; } }
+
 static void p_draw(void)
 {
-    enum { ROWS = 6, PITCH = 9, TOP = 10 };
     char b[28];
     if (qn) {
         const int x = gfx_text(2, 1, q);
@@ -181,25 +212,10 @@ static void p_draw(void)
         gfx_small_right(127, 1, "*");
     }
     gfx_box(0, 8, 128, 1, SET);
-    if (sel < top) top = sel;
-    if (sel >= top + ROWS) top = sel - ROWS + 1;
-    for (int i = 0; i < ROWS && top + i < hits_n; i++) {
-        const hit_t h = hits[top + i];
-        const int y = TOP + i * PITCH;
-        const char *name = "";
-        b[0] = 0;
-        switch (h.type) {
-            case P_FREQ: s_freq(b, qfreq, 5); name = "Tune"; break;
-            case P_CH:   s_freq(b, ch_freq(h.id), 3); name = ch_name(h.id)[0] ? ch_name(h.id) : "Channel"; break;
-            case P_APP:  name = apps[h.id].name; break;
-            case P_ACT:  name = acts[h.id]; break;
-            case P_OPT:  opt_text(h.id, b); name = opt_name(h.id); break;
-        }
-        gfx_text(2, y, name);
-        const int w = gfx_width(b);
-        if (w) { gfx_box(125 - w - 3, y - 1, w + 6, PITCH, CLR); gfx_right(125, y, b); }
-        if (top + i == sel) gfx_box(0, y - 1, 128, PITCH, XOR);
-    }
+    const int right = list_bar(TOP, ROWS * PITCH - 2, top, hits_n, ROWS);
+    remember();
+    for (int i = 0; i < ROWS && top + i < hits_n; i++) row(top + i, TOP + i * PITCH, right);
+    gfx_box(0, TOP + (sel - top) * PITCH - 1, right - (right < 128), PITCH, XOR);
 }
 
 const screen_t scr_palette = {0, 0, p_key, 0, p_draw};

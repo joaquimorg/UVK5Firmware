@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.17, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Status: 0.21, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -35,6 +35,7 @@ still visible. Receiving, it is a meter. Transmitting, your microphone level.
 There are no numbered menus. Type digits on the main screen and they are read at once as a frequency, a channel number
 and T9 letters: `1455` offers 145.500, `446006` gives 446.00625, `73` finds REPEATER and Reverse. `*` types a decimal
 point. MENU with nothing typed shows everything in four tabs, and `*` moves to the next tab.
+The menu opens where you left it.
 
 | Search | Menu | Settings of the channel |
 |:---:|:---:|:---:|

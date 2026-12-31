@@ -216,7 +216,8 @@ static void d_draw(void)
     char b[32], *p;
     ui_status("HEARD");
     if (!diary_n) { gfx_center(24, "Nothing heard yet"); gfx_center(36, "Still listening"); return; }
-    const int top = d_sel > 2 ? d_sel - 2 : 0;
+    const int top = clampi(d_sel - 1, 0, diary_n > 3 ? diary_n - 3 : 0);
+    const int right = list_bar(10, 53, top, diary_n, 3) - 3;
     for (int i = 0; i < 3 && top + i < diary_n; i++) {
         const heard_t *h = &diary[top + i];
         const int y = 10 + i * 18;
@@ -224,15 +225,15 @@ static void d_draw(void)
         gfx_text(2, y + 1, h->ch != CH_NONE && ch_name(h->ch)[0] ? ch_name(h->ch) : b);
         p = s_age(b, hal_ms() - h->at);
         s_str(p, " ago");
-        gfx_right(125, y + 1, b);
+        gfx_right(right, y + 1, b);
         s_freq(b, h->f, 5);
         gfx_small(2, y + 11, b);
         p = s_str(b, "for ");
         p = s_age(p, h->dur);
         p = s_str(p, "  ");
         s_smeter(p, h->peak);
-        gfx_small_right(125, y + 11, b);
-        if (top + i == d_sel) gfx_box(0, y, 128, 18, XOR);
+        gfx_small_right(right, y + 11, b);
+        if (top + i == d_sel) gfx_box(0, y, right + (right < 125 ? 2 : 3), 18, XOR);
     }
 }
 const screen_t scr_diary = {d_enter, 0, d_key, 0, d_draw};

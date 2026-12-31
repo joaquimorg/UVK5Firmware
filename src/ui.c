@@ -52,6 +52,24 @@ uint8_t ui_screen_id(void)
     return 0;
 }
 
+int list_top(int top, int sel, int count, int rows, int dir)
+{
+    if (dir > 0 && sel - top > rows / 2) top = sel - rows / 2;
+    if (dir < 0 && sel - top < (rows - 1) / 2) top = sel - (rows - 1) / 2;
+    if (sel < top) top = sel;
+    if (sel >= top + rows) top = sel - rows + 1;
+    return clampi(top, 0, count > rows ? count - rows : 0);
+}
+
+int list_bar(int y, int h, int top, int count, int rows)
+{
+    if (count <= rows) return 128;
+    const int len = clampi(h * rows / count, 5, h);
+    for (int i = y; i < y + h; i += 2) gfx_px(126, i, SET);
+    gfx_box(125, y + (h - len) * top / (count - rows), 3, len, SET);
+    return 124;
+}
+
 char *s_smeter(char *p, int16_t d)
 {
     // IARU region 1 above 30 MHz: S9 = -93 dBm, 6 dB per unit
