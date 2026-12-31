@@ -24,10 +24,18 @@ typedef struct {
 
 static station_t heard[HEARD_N];
 static uint8_t   heard_n, sel, top, flip, level;
-static bool      own_vfo, sound, detail, open_now, homed;
+static bool      own_vfo, sound, open_now, homed, ring;
+static enum { LIST, STATION, MENU, MAIL } view;
+static uint8_t   item, item_top;               // in the menu
+static uint32_t  sent_at;                      // my position
+static char      helper[REP_NAME + 1];         // the repeater that passed it on
+
+// Messages for me, newest first: the next packet of that station must not wipe them.
+enum { MAIL_N = 3, MAIL_TEXT = 67 };
+static struct { char from[REP_NAME + 1], text[MAIL_TEXT + 1]; uint32_t at; } mail[MAIL_N];
+static uint8_t   mail_n, letter;
 static uint16_t  bad;
 static uint32_t  armed_at, told_at;
-static uint16_t  syncs, good, mended;
 static ax25_t    ax;
 static char      locator[9], mine[10];         // my callsign for APRS
 static place_t   home;
@@ -42,12 +50,6 @@ static uint32_t freq(void) { return own_vfo ? radio_rx_freq(&vfo[cfg.cur]) : 144
 
 // --- modem -----------------------------------------------------------------------------------
 
-// Receiver settings tried from a PC (tools/aprs.py): only registers that cannot start a transmission,
-// put back as they were afterwards.
-static struct { uint8_t reg; uint16_t val, was; } tries[8];
-static uint8_t tries_n;
-static void untry(void) { while (tries_n) { tries_n--; bk_write(tries[tries_n].reg, tries[tries_n].was); } }
-
 // After NRZI a run of flags is seven bits of one level and one of the other, whatever the byte
 // alignment. Which level depends on the sender, so both are tried in turns.
 static void arm(void)
@@ -61,7 +63,6 @@ static void arm(void)
     bk_write(0x5C, 0x5625);
     bk_write(0x5D, (LEN & 0xFF) << 8 | (LEN >> 8) << 5);
     bk_write(0x5E, 64u << 3 | 1);
-    for (int i = 0; i < tries_n; i++) bk_write(tries[i].reg, tries[i].val);
     bk_write(0x59, 3u << 14 | 1u << 3);
     bk_write(0x59, 1u << 12 | 1u << 3);
     bk_write(0x02, 0);
@@ -112,13 +113,13 @@ static void send(uint8_t slot)
     v.bw = v.dir = v.rev = v.tx_type = v.rx_type = 0;
     v.pwr = vfo[cfg.cur].pwr;
     sending = (ax25_tx_t){.f = f, .n = ax25_build(f, call, out[slot].info)};
-    ui_toast(slot == ANSWER ? "Answering" : "Sending");
+    if (slot == MINE) ui_toast(to[0] ? "Sending message" : "Sending position");      // an answer must not cover what is being read
     ui_draw_now();
     const uint8_t no = radio_tx_afsk(&v, next_level);
     tune();
     if (no) { out[slot].left = 0; ui_toast(no == TXE_BATTERY ? "Low battery" : no == TXE_PC ? "PC is writing" : "TX not allowed"); return; }
     if (--out[slot].left) queue(slot, out[slot].left, out[slot].left == 2 ? 8000 : 16000);
-    else if (slot == MINE) { if (to[0]) { queue(MINE, 1, 16000); out[MINE].info[0] = 0; } else ui_toast("Position sent"); }       // an empty one waits for the last answer
+    else if (slot == MINE) { if (to[0]) { queue(MINE, 1, 16000); out[MINE].info[0] = 0; } else { sent_at = hal_stamp(); helper[0] = 0; ui_toast("Position sent"); } }       // an empty one waits for the last answer
 }
 
 static void send_tick(bool busy)
@@ -144,16 +145,31 @@ static void call_done(void)
         store_write(EE_CALL, b);
         store_write(EE_CALL + 8, b + 8);
     }
-    ui_go(&scr_aprs);                                      // loads what is stored
     ui_toast(!ok ? "Not a callsign" : mine[0] ? "Callsign saved" : "Callsign erased");
 }
-static void ask_call(void) { edit_open("APRS CALLSIGN", mine, 9, call_done); }
+static void ask_call(void) { edit_open("APRS CALLSIGN", mine, 9, call_done); edit_back(&scr_aprs); }
+
+static void message_done(void);
+static void write_to(const char *who)
+{
+    static char title[14];
+    char call[12];
+    if (!me(call)) { ask_call(); return; }
+    out[MINE].left = 0;
+    strcpy(to, who);
+    s_str(s_str(title, "TO "), to);
+    message[0] = 0;
+    edit_open(title, message, MESSAGE, message_done);
+    edit_back(&scr_aprs);
+}
+
+static void ask_locator(void);
 
 static void send_position(void)
 {
     char call[12];
     if (!me(call)) { ask_call(); return; }
-    if (!homed) { ui_toast("F: set my locator"); return; }
+    if (!homed) { ask_locator(); return; }
     to[0] = 0;
     out[MINE].info[0] = '=';
     s_str(place_aprs(out[MINE].info + 1, &home, '['), "UVKx-FW");
@@ -162,10 +178,8 @@ static void send_position(void)
 
 static void message_done(void)
 {
-    char call[12], *p;
-    ui_go(&scr_aprs);
-    if (!message[0]) return;
-    if (!me(call)) { ask_call(); return; }
+    char *p;
+    if (!message[0]) { to[0] = 0; return; }
     number = number % 99 + 1;
     p = s_str(out[MINE].info, ":");
     p = s_str(p, to);
@@ -180,7 +194,11 @@ static bool for_me(const report_t *r)
 {
     char call[12], ack[8];
     if (!me(call)) return false;
-    if (!strcmp(r->name, call)) { if (r->via[0]) ui_toast("Repeated for you"); return true; }      // a repeater heard me
+    if (!strcmp(r->name, call)) {                                     // a repeater heard me
+        static char b[24];
+        if (r->via[0]) { strcpy(helper, r->via); s_str(s_str(b, "Heard by "), helper); ui_toast(b); }
+        return true;
+    }
     if (strcmp(r->to, call)) return false;
     s_pad(s_str(ack, "ack"), number, 2);
     if (!strncmp(r->text, "ack", 3) || !strncmp(r->text, "rej", 3)) {
@@ -203,7 +221,6 @@ static bool for_me(const report_t *r)
 static void took_frame(bool guessed)
 {
     report_t r;
-    if (guessed) mended++; else good++;
     if (ax.n <= 150) {                                   // for a PC that listens in: level, then the frame
         uint8_t b[151] = {level | (guessed ? 0x80 : 0)};
         memcpy(b + 1, ax.buf, ax.n);
@@ -216,7 +233,7 @@ static void took_frame(bool guessed)
     if (i < heard_n) {
         const station_t *o = &heard[i];
         s.count = o->count;
-        if (!r.placed && o->r.placed) { s.r.placed = true; s.r.at = o->r.at; }        // a status does not move it
+        if (!r.placed && o->r.placed) { s.r.placed = true; s.r.at = o->r.at; s.r.symbol = o->r.symbol; }        // a status does not move it
     } else if (heard_n < HEARD_N) heard_n++;
     else i = HEARD_N - 1;
     memmove(&heard[1], &heard[0], i * sizeof(station_t));
@@ -225,18 +242,25 @@ static void took_frame(bool guessed)
     s.rssi = level;
     heard[0] = s;
     // the newest goes on top; whoever is being read stays selected
-    if (sel == i && (detail || i)) sel = 0;
-    else if (sel < i && (sel || detail)) sel++;
+    if (sel == i && (view == STATION || i)) sel = 0;
+    else if (sel < i && (sel || view == STATION)) sel++;
     sel = clampi(sel, 0, heard_n - 1);
     top = list_top(top, sel, heard_n, ROWS, 0);
     const uint8_t n = strcspn(mine, "-");
-    if (n && !strncmp(r.to, mine, n) && (!r.to[n] || r.to[n] == '-')) ui_toast("Message for you");
-}
-
-static void tell(void)
-{
-    const uint16_t c[4] = {syncs, good, mended, bad};
-    link_send(0x0622, c, sizeof(c));
+    if (n && !strncmp(r.to, mine, n) && (!r.to[n] || r.to[n] == '-')) {
+        char *id = strrchr(r.text, '{');
+        if (id) *id = 0;
+        r.text[MAIL_TEXT] = 0;
+        view = MAIL;
+        letter = 0;
+        if (mail_n && !strcmp(mail[0].from, r.name) && !strcmp(mail[0].text, r.text)) return;       // sent again, our answer was lost
+        memmove(&mail[1], &mail[0], sizeof(mail[0]) * (MAIL_N - 1));
+        strcpy(mail[0].from, r.name);
+        strcpy(mail[0].text, r.text);
+        mail[0].at = hal_ms();
+        if (mail_n < MAIL_N) mail_n++;
+        ring = true;
+    }
 }
 
 // Words come every 13 ms and wait for nobody: stay here until the station stops.
@@ -245,7 +269,6 @@ static void capture(uint16_t ev)
     uint32_t alive = hal_ms(), word = alive;
     uint8_t idle = 0;
     level = clampi(-radio_dbm(freq()), 0, 127);
-    syncs++;
     ax25_reset(&ax);
     for (uint16_t n = 0;;) {
         const uint32_t now = hal_ms();
@@ -265,7 +288,6 @@ static void capture(uint16_t ev)
     }
     if (ax25_repair(&ax)) { took_frame(true); ax.bad--; }
     bad += ax.bad;
-    tell();
     ui_light();
     ui_redraw();
 }
@@ -291,18 +313,18 @@ static void locator_done(void)
     else { memcpy(b, locator, strlen(locator)); store_write(EE_LOCATOR, b); ui_toast(locator[0] ? "Locator saved" : "Locator erased"); }
     home_load();
 }
+static void ask_locator(void) { edit_open("MY LOCATOR", locator, 8, locator_done); edit_back(&scr_aprs); }
 void aprs_locator(void) { home_load(); edit_open("MY LOCATOR", locator, 8, locator_done); }
 
 static void a_enter(void)
 {
     home_load();
-    detail = false;
-    out[MINE].left = out[ANSWER].left = 0;
-    bad = syncs = good = mended = 0;
+    view = LIST;
+    bad = 0;
     radio_take();
     tune();
 }
-static void a_leave(void) { untry(); radio_listen_gate(false); radio_give(); }
+static void a_leave(void) { out[MINE].left = out[ANSWER].left = 0; radio_listen_gate(false); radio_give(); }
 
 static void a_tick(void)
 {
@@ -315,48 +337,82 @@ static void a_tick(void)
     const bool busy = radio_carrier(), c = busy && sound;
     if (c != open_now) { open_now = c; if (c) radio_listen_gate(true); else radio_listen_quiet(); }
     if (now - armed_at >= TURN) { flip ^= 1; arm(); }
+    if (ring) {                                            // the sound of a message needs the radio for a moment
+        ring = false;
+        if (cfg.beep & 1) { radio_owned = false; radio_beep(880, 80); radio_beep(1320, 120); radio_take(); tune(); }
+        return;
+    }
     send_tick(busy);
     if (now - told_at >= 500) { told_at = now; level = clampi(-radio_dbm(freq()), 0, 255); ui_redraw(); }
+}
+
+// Everything that can be done, with what is set now at the right.
+enum { I_WRITE, I_SEND, I_MAIL, I_CALL, I_LOC, I_FREQ, I_SOUND, I_CLEAR, I_N, I_ROWS = 5, I_PITCH = 11 };
+
+static void choose(void)
+{
+    switch (item) {
+        case I_WRITE: if (heard_n) write_to(heard[sel].r.name); else ui_toast("Nobody heard yet"); break;
+        case I_SEND:  view = LIST; send_position(); break;
+        case I_MAIL:  if (mail_n) { view = MAIL; letter = 0; } else ui_toast("No messages"); break;
+        case I_CALL:  ask_call(); break;
+        case I_LOC:   ask_locator(); break;
+        case I_FREQ:  own_vfo ^= 1; tune(); break;
+        case I_SOUND: sound ^= 1; break;
+        case I_CLEAR: heard_n = sel = top = 0; view = LIST; break;
+    }
 }
 
 static void a_key(uint8_t k, uint8_t ev)
 {
     if (k == K_UP || k == K_DOWN) {
-        if (!heard_n || ev == EV_LONG) return;
         const int dir = k == K_DOWN ? 1 : -1;
-        sel = clampi(sel + dir, 0, heard_n - 1);
-        top = list_top(top, sel, heard_n, ROWS, dir);
+        if (ev == EV_LONG) return;
+        if (view == MENU) { item = (item + dir + I_N) % I_N; item_top = list_top(item_top, item, I_N, I_ROWS, dir); }
+        else if (view == MAIL) letter = clampi(letter + dir, 0, mail_n - 1);
+        else if (heard_n) { sel = clampi(sel + dir, 0, heard_n - 1); top = list_top(top, sel, heard_n, ROWS, dir); }
         return;
     }
-    if (k == K_F && ev == EV_LONG) { heard_n = sel = top = 0; detail = false; return; }
-    if (k == K_MENU && ev == EV_LONG) { send_position(); return; }
+    if (k == K_MENU && ev == EV_LONG) { view = LIST; send_position(); return; }
     if (ev != EV_TAP) return;
-    if (k == K_EXIT) { if (detail) detail = false; else ui_go(&scr_home); }
-    else if (k == K_MENU && heard_n) detail ^= 1;
-    else if (k == K_F) aprs_locator();
-    else if (k == K_0) ask_call();
-    else if (k == K_9 && heard_n) {
-        static char title[14];
-        strcpy(to, heard[sel].r.name);
-        s_str(s_str(title, "TO "), to);
-        message[0] = 0;
-        edit_open(title, message, MESSAGE, message_done);
-    }
-    else if (k == K_STAR) { own_vfo ^= 1; tune(); ui_toast(own_vfo ? "VFO frequency" : "144.800 MHz"); }
+    if (k == K_EXIT) { if (view) view = LIST; else ui_go(&scr_home); }
+    else if (k == K_STAR) view = view == MENU ? LIST : MENU;
+    else if (k == K_9 && heard_n) write_to(heard[sel].r.name);
     else if (k == K_SIDE1) { sound ^= 1; ui_toast(sound ? "Sound on" : "Sound off"); }
+    else if (k == K_MENU) {
+        if (view == MENU) choose();
+        else if (view == MAIL) write_to(mail[letter].from);
+        else view = view == LIST && heard_n ? STATION : MENU;
+    }
 }
 
-static char *s_where(char *p, const report_t *r, bool full)
+// --- drawing ---------------------------------------------------------------------------------
+
+static const char *const winds[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+static const uint8_t arrows[8][7] = {              // columns, top at bit 0
+    {0x08, 0x0C, 0x06, 0x7F, 0x06, 0x0C, 0x08}, {0x40, 0x20, 0x11, 0x09, 0x05, 0x03, 0x1F}, {0x08, 0x08, 0x08, 0x49, 0x2A, 0x1C, 0x08},
+    {0x01, 0x02, 0x44, 0x48, 0x50, 0x60, 0x7C}, {0x08, 0x18, 0x30, 0x7F, 0x30, 0x18, 0x08}, {0x7C, 0x60, 0x50, 0x48, 0x44, 0x02, 0x01},
+    {0x08, 0x1C, 0x2A, 0x49, 0x08, 0x08, 0x08}, {0x1F, 0x03, 0x05, 0x09, 0x11, 0x20, 0x40}};
+static const struct { char symbol; uint8_t c[7]; } icons[] = {
+    {'[', {0x00, 0x48, 0x2B, 0x1F, 0x2B, 0x48, 0x00}}, {'>', {0x18, 0x7C, 0x3E, 0x3A, 0x3E, 0x7C, 0x18}}, {'-', {0x08, 0x7C, 0x7E, 0x1F, 0x7E, 0x7C, 0x08}},
+    {'#', {0x07, 0x02, 0x44, 0x7F, 0x44, 0x02, 0x07}}, {'_', {0x18, 0x3E, 0x1F, 0x5F, 0x1F, 0x3E, 0x18}}, {0, {0x00, 0x1C, 0x36, 0x63, 0x36, 0x1C, 0x00}}};
+
+static void picture(int x, int y, const uint8_t c[7])
 {
-    static const char *const names[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-    uint16_t deg;
-    *p = 0;
-    if (!r->placed || !homed) return p;
-    const uint32_t m = place_distance(&home, &r->at, &deg);
+    for (int i = 0; i < 7; i++) for (int j = 0; j < 7; j++) if (c[i] >> j & 1) gfx_px(x + i, y + j, SET);
+}
+
+static void icon(int x, int y, char symbol)
+{
+    unsigned i = 0;
+    while (icons[i].symbol && icons[i].symbol != symbol) i++;
+    picture(x, y, icons[i].c);
+}
+
+static char *s_dist(char *p, uint32_t m)
+{
     if (m < 99950) { p = s_int(p, (m + 50) / 1000); *p++ = '.'; p = s_int(p, (m + 50) / 100 % 10); } else p = s_int(p, (m + 500) / 1000);
-    p = s_str(s_str(p, " km "), names[(deg * 2 + 45) / 90 & 7]);
-    if (full) { *p++ = ' '; p = s_pad(p, deg, 3); }
-    return p;
+    return s_str(p, " km");
 }
 
 static const char *s_text(char *b, const station_t *s)
@@ -366,99 +422,148 @@ static const char *s_text(char *b, const station_t *s)
     if (s->mended) *p++ = '~';
     if (r->to[0]) p = s_str(s_str(s_str(p, "to "), r->to), ": ");
     s_str(p, r->text);
+    if (r->to[0] && strrchr(p, '{')) *strrchr(p, '{') = 0;
     return b;
 }
 
-static void draw_text(const char *s, int y, int lines)      // small, broken at spaces
+static void draw_text(const char *s, int y, int lines, bool big)      // broken at spaces
 {
     while (*s && lines--) {
         char l[40];
         int n = 0, cut = 0;
         while (s[n] && n < 39) {
             l[n] = s[n]; l[n + 1] = 0;
-            if (gfx_small_width(l) > 127) break;
+            if ((big ? gfx_width(l) : gfx_small_width(l)) > 127) break;
             n++;
             if (s[n] == ' ' || !s[n]) cut = n;
         }
         if (!cut) cut = n;
         l[cut] = 0;
-        gfx_small(0, y, l);
+        if (big) gfx_text(0, y, l); else gfx_small(0, y, l);
         for (s += cut; *s == ' '; s++) {}
-        y += 8;
+        y += big ? 11 : 8;
     }
+}
+
+static void small_center(int y, const char *s) { gfx_small((128 - gfx_small_width(s)) / 2, y, s); }
+
+// A dial with north up and a needle to the station.
+static void compass(int cx, int cy, uint16_t deg)
+{
+    enum { R = 13 };
+    for (int a = 0; a < 360; a += 5) gfx_px(cx + (place_cos(a + 270) * R + 8192) / 16384, cy - (place_cos(a) * R + 8192) / 16384, SET);
+    gfx_box(cx, cy - R - 1, 1, 3, SET);
+    for (int i = -5; i < 11; i++) {
+        const int x = cx + (place_cos(deg + 270) * i + 8192) / 16384, y = cy - (place_cos(deg) * i + 8192) / 16384;
+        if (i < 3) gfx_px(x, y, SET); else gfx_box(x - (i < 8), y - (i < 8), i < 8 ? 3 : 1, i < 8 ? 3 : 1, SET);
+    }
+}
+
+static void draw_menu(void)
+{
+    static const char *const names[I_N] = {"Write to", "Send position", "Messages", "Callsign", "Locator", "Frequency", "Sound", "Clear list"};
+    char b[16];
+    ui_status("APRS MENU");
+    const int right = list_bar(10, I_ROWS * I_PITCH - 2, item_top, I_N, I_ROWS);
+    for (int i = 0; i < I_ROWS; i++) {
+        const uint8_t n = item_top + i;
+        b[0] = 0;
+        switch (n) {
+            case I_WRITE: if (heard_n) s_str(b, heard[sel].r.name); break;
+            case I_SEND:  if (helper[0]) s_str(b, helper); else if (sent_at) s_str(s_age(b, hal_ms() - sent_at), " ago"); break;
+            case I_MAIL:  s_int(b, mail_n); break;
+            case I_CALL:  s_str(b, mine[0] ? mine : "not set"); break;
+            case I_LOC:   s_str(b, homed ? locator : "not set"); break;
+            case I_FREQ:  s_freq(b, freq(), 3); break;
+            case I_SOUND: s_str(b, sound ? "on" : "off"); break;
+        }
+        gfx_text(2, 10 + i * I_PITCH, names[n]);
+        gfx_right(right - 3, 10 + i * I_PITCH, b);
+    }
+    gfx_box(0, 9 + (item - item_top) * I_PITCH, right - (right < 128), I_PITCH, XOR);
+}
+
+static void draw_mail(void)
+{
+    char b[24];
+    ui_status(mail[letter].from);
+    draw_text(mail[letter].text, 11, 4, true);
+    s_str(s_age(b, hal_ms() - mail[letter].at), " ago");
+    gfx_small(0, 57, b);
+    if (mail_n > 1) { s_int(s_str(s_int(b, letter + 1), " of "), mail_n); small_center(57, b); }
+    gfx_small_right(127, 57, "MENU reply");
+}
+
+static void draw_station(void)
+{
+    const station_t *s = &heard[sel];
+    char b[REP_TEXT + 20], *p;
+    uint16_t deg;
+    ui_status(s->r.name);
+    int y = 13;
+    if (s->r.placed && homed) {
+        s_dist(b, place_distance(&home, &s->r.at, &deg));
+        gfx_scaled(0, 11, b, gfx_width(b) > 47 ? 1 : 2);
+        compass(112, 24, deg);
+        p = s_str(s_pad(s_str(s_str(b, winds[(deg * 2 + 45) / 90 & 7]), " "), deg, 3), "  ");
+        if (s->r.moving) s_str(s_int(p, s->r.speed), " km/h");
+        gfx_small(0, 31, b);
+        gfx_box(0, 39, 96, 1, SET);
+        y = 42;
+    } else if (s->r.placed) { gfx_small(0, 11, "Set my locator for distances"); y = 21; }
+    draw_text(s_text(b, s), y, y > 40 ? 2 : 5, false);
+    p = s_str(s_age(b, hal_ms() - s->at), "  ");
+    if (s->r.via[0]) s_str(s_str(p, "via "), s->r.via); else s_str(p, "direct");
+    gfx_small(0, 58, b);
+    s_str(s_int(s_str(b, "-"), s->rssi), " dBm");
+    gfx_small_right(127, 58, b);
+}
+
+static void draw_waiting(void)
+{
+    char b[32];
+    s_freq(b, freq(), 3);
+    gfx_mid(36, 11, b);
+    s_str(s_int(s_str(b, "Listening  -"), level), level < 105 ? " dBm, noisy" : " dBm");
+    small_center(27, b);
+    if (bad) { s_str(s_int(b, bad), " damaged"); small_center(34, b); }
+    gfx_dots(41, 3);
+    gfx_small(0, 44, mine[0] ? mine : "No callsign");
+    gfx_small_right(127, 44, homed ? locator : "No locator");
+    gfx_small(0, 57, "MENU options");
+    gfx_small_right(127, 57, "hold: send position");
 }
 
 static void a_draw(void)
 {
     char b[REP_TEXT + 20], *p;
-    if (!heard_n) {
-        ui_status("APRS");
-        s_freq(b, freq(), 3);
-        gfx_center(14, b);
-        gfx_center(26, "Listening...");
-        p = s_str(s_int(s_str(b, "-"), level), " dBm");
-        if (bad) s_str(s_int(s_str(p, "   damaged "), bad), "");
-        gfx_small((128 - gfx_small_width(b)) / 2, 39, b);
-        if (homed) s_str(s_str(b, "F my locator "), locator); else s_str(b, "F set my locator for distances");
-        gfx_small(0, 57, b);
-        s_str(s_str(b, "0 "), mine[0] ? mine : "set my callsign");
-        gfx_small(0, 49, b);
-        if (mine[0] && homed) gfx_small_right(127, 49, "hold MENU sends");
-        return;
-    }
-    if (detail) {
-        const station_t *s = &heard[sel];
-        ui_status(s->r.name);
-        if (!s->r.placed) s_str(b, "No position");
-        else if (!homed) s_str(b, "F set my locator");
-        else s_where(b, &s->r, true);
-        gfx_text(0, 10, b);
-        if (s->mended) gfx_small_right(127, 12, "mended");
-        p = b;
-        if (s->r.moving) { p = s_str(s_int(p, s->r.speed), " km/h to "); p = s_str(s_pad(p, s->r.course, 3), "   "); }
-        if (s->r.via[0]) s_str(s_str(p, "via "), s->r.via); else s_str(p, "heard directly");
-        gfx_small(0, 21, b);
-        if (!s->r.moving) gfx_small_right(127, 21, "9 write");
-        gfx_box(0, 27, 128, 1, SET);
-        draw_text(s_text(b, s), 30, 3);
-        p = s_str(s_age(b, hal_ms() - s->at), " ago   ");
-        s_str(s_int(p, s->count), s->count == 1 ? " packet" : " packets");
-        gfx_small(0, 57, b);
-        s_str(s_int(s_str(b, "-"), s->rssi), " dBm");
-        gfx_small_right(127, 57, b);
-        return;
-    }
-    s_int(s_str(b, "APRS "), heard_n);
+    if (view == MENU) { draw_menu(); return; }
+    if (view == MAIL && mail_n) { draw_mail(); return; }
+    if (view == STATION && heard_n) { draw_station(); return; }
+    if (out[MINE].left) {                                  // what is still on its way
+        if (to[0]) { p = s_str(s_str(b, to), " "); s_str(s_int(p, out[MINE].info[0] ? 4 - out[MINE].left : 3), " OF 3"); } else s_str(b, "WAITING");
+    } else { p = s_str(b, "APRS"); if (heard_n) { *p++ = ' '; s_int(p, heard_n); } }
     ui_status(b);
+    if (!heard_n) { draw_waiting(); return; }
     const int right = list_bar(10, 53, top, heard_n, ROWS) - 3;
     for (int i = 0; i < ROWS && top + i < heard_n; i++) {
         const station_t *s = &heard[top + i];
         const int y = 10 + i * 18;
-        gfx_text(2, y + 1, s->r.name);
-        s_where(b, &s->r, false);
-        gfx_right(right, y + 1, b);
+        uint16_t deg;
+        icon(2, y + 2, s->r.symbol);
+        gfx_text(12, y + 1, s->r.name);
+        if (s->r.placed && homed) {
+            s_dist(b, place_distance(&home, &s->r.at, &deg));
+            picture(right - 7, y + 2, arrows[(deg * 2 + 45) / 90 & 7]);
+            gfx_right(right - 10, y + 1, b);
+        }
         s_age(b, hal_ms() - s->at);
         const int w = gfx_small_width(b);
         gfx_small_right(right, y + 11, b);
         s_text(b, s);
-        while (b[0] && gfx_small_width(b) > right - w - 8) b[strlen(b) - 1] = 0;
-        gfx_small(2, y + 11, b);
+        while (b[0] && gfx_small_width(b) > right - w - 18) b[strlen(b) - 1] = 0;
+        gfx_small(12, y + 11, b);
         if (top + i == sel) gfx_box(0, y, right + (right < 125 ? 2 : 3), 18, XOR);
     }
-}
-bool aprs_try(const uint8_t *p, uint16_t n)               // {register, value, value >> 8} each
-{
-    static const uint8_t safe[] = {0x10, 0x11, 0x12, 0x13, 0x14, 0x2B, 0x43, 0x49, 0x54, 0x55, 0x58, 0x5A, 0x5B, 0x5C, 0x72, 0x73, 0x7B, 0x7E};
-    if (ui_screen_id() != 11 || n / 3 > N_OF(tries)) return false;
-    for (uint16_t i = 0; i + 2 < n; i += 3) if (!memchr(safe, p[i], sizeof(safe))) return false;
-    untry();
-    syncs = good = mended = bad = 0;
-    for (; n >= 3; n -= 3, p += 3) {
-        tries[tries_n].reg = p[0];
-        tries[tries_n].val = (p[1] | p[2] << 8) & (p[0] == 0x58 ? 0x1FFF : 0xFFFF);       // no transmit mode
-        tries[tries_n++].was = bk_read(p[0]);
-    }
-    arm();
-    return true;
 }
 const screen_t scr_aprs = {a_enter, a_leave, a_key, a_tick, a_draw};

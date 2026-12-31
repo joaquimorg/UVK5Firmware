@@ -40,11 +40,13 @@ typedef struct {
     char     text[REP_TEXT + 1];
     place_t  at;
     bool     placed, moving;
+    char     symbol;                   // what it is, as in the APRS tables: > car, [ person, - house...
     uint16_t course, speed;            // degrees and km/h, when moving
 } report_t;
 bool aprs_parse(report_t *r, const uint8_t *frame, uint16_t n);     // false when it is not an APRS frame
 
 bool     place_locator(place_t *p, const char *s);                  // Maidenhead, 4 to 8 characters
 char    *place_aprs(char *p, const place_t *a, char symbol);          // DDMM.hhN/DDDMM.hhW$
+int32_t  place_cos(int deg);                                        // times 16384, to the nearest 5 degrees
 uint32_t place_distance(const place_t *a, const place_t *b, uint16_t *bearing);    // metres; good for a few hundred km
 #endif

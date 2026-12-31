@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Version 1.2.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Version 1.3.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -84,21 +84,35 @@ BK4819 settle long before its own squelch output does. This is also what keeps d
 |:---:|:---:|
 | <img src="docs/screens/aprs.png" width="260" alt="Stations heard"> | <img src="docs/screens/aprs-station.png" width="260" alt="One station"> |
 
-The radio decodes APRS by itself, without a PC or extra hardware: MENU, *APRS*. It listens on 144.800 MHz and shows who
-is there, how far and in which direction, the last text, and whether it came through a repeater. It understands plain,
-compressed and Mic-E positions, objects, messages and status texts. It works only while this screen is open.
+| A message for me | Options |
+|:---:|:---:|
+| <img src="docs/screens/aprs-message.png" width="260" alt="A message"> | <img src="docs/screens/aprs-menu.png" width="260" alt="Options"> |
 
-Up/Down select a station, MENU opens it, F sets your own position as a Maidenhead locator (4 to 8 characters, such as
-IM58KR), hold F to clear the list, and 0 sets your amateur callsign for APRS, apart from the name used in Messages. `*` changes between 144.800 MHz and the frequency of the VFO, and Side 1 turns the
-sound on. A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of
-those is still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
+The radio receives and sends APRS by itself, without a PC or extra hardware: MENU, *APRS*. It listens on 144.800 MHz and
+shows who is there, how far, in which direction, and the last text. The pictures tell a person, a car, a house, a
+repeater and a weather station apart. It understands plain, compressed and Mic-E positions, objects, messages, weather and
+status texts. It works only while this screen is open.
 
-**Sending.** Hold MENU to send your position, once. 9 writes a message to the selected station: it goes out up to three
-times until the other side acknowledges it. A message for you is acknowledged by itself when *Msg receipts* is on, and
-nothing else is ever sent unasked. It waits for a free channel, stays inside your *TX bands*, uses the power of the
-selected VFO, and does nothing without a valid callsign (SSID 7 unless you give one). When a repeater passes your packet
-on, the radio says so. The position is the middle of your locator square and is public: other stations put it on the
-internet.
+| Key | Does |
+|---|---|
+| Up / Down | choose a station |
+| MENU | open it, and once more for the options |
+| hold MENU | send my position, once |
+| 9 | write to the chosen station |
+| `*` | options: messages, callsign, locator, frequency, sound, clear list |
+| EXIT | back |
+
+Set your amateur callsign (SSID 7 unless you give one) and your Maidenhead locator (4 to 8 characters, such as IM58KR) in
+the options first. The callsign is apart from the name used in Messages.
+
+A message goes out up to three times until the other side acknowledges it, and the top line says how far it got. One for
+you opens by itself, sounds if *Alert sound* is on, and is acknowledged if *Msg receipts* is on; the last three are kept
+until the radio is switched off. Nothing else is ever sent unasked. The radio waits for a free channel, stays
+inside your *TX bands* and uses the power of the selected VFO. When a repeater passes your packet on, it says which one.
+**Your position is public:** it is the middle of your locator square, and other stations put it on the internet.
+
+A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of those is
+still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
 
 > Tried on a single radio, and its sensitivity has not been measured. The antenna often picks up more noise indoors than
 > a distant station can overcome: the level shown while waiting should be near -115 dBm or lower.

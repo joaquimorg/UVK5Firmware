@@ -19,7 +19,8 @@ near = lambda a, b, e=2e-4: abs(a - b) < e
 def test_positions():
     r = parse("CT1AAA-9", "!3843.12N/00908.50W-Lisbon", path=("CQ0PRP-3*", "WIDE2-1")); assert r["name"] == "CT1AAA-9" and r["via"] == "CQ0PRP-3" and r["text"] == "Lisbon" and near(r["lat"], 38.71867) and near(r["lon"], -9.14167), r
     r = parse("CT1AAA", "@092345z3346.50S/15112.30E>088/036 going"); assert near(r["lat"], -33.775) and near(r["lon"], 151.205) and (r["moving"], r["course"], r["speed"], r["text"]) == (1, 88, 66, " going"), r
-    r = parse("WX1", "!4903.50N/07201.75W_220/004g005t077"); assert r["placed"] and not r["moving"] and r["text"].startswith("220/004"), r
+    r = parse("WX1", "!4903.50N/07201.75W_220/004g005t077"); assert r["placed"] and not r["moving"] and r["text"] == "25 C, 6 km/h from 220", r
+    for code, want in (("220/004g005t032", "0 C, 6 km/h from 220"), (".../...g...t-04h50", "-20 C"), ("220/004g005t...", "220/004g005t..."), ("t077", "t077"), ("", "")): assert parse("WX1", "!4903.50N/07201.75W_" + code)["text"] == want, code
     r = parse("N0CALL", "=/5L!!<*e7>7P[comp"); assert near(r["lat"], 49.5, 1e-3) and near(r["lon"], -72.75, 1e-3) and r["text"] == "comp", r          # example of the APRS specification
     r = parse("N0CALL", "!49  .  N/072  .  Wx"); assert r["placed"] and near(r["lat"], 49), r                                                   # deliberately vague
     r = parse("CT1AAA", ";LEADER   *092345z4903.50N/07201.75W>088/036"); assert r["name"] == "LEADER" and near(r["lon"], -72.02917) and r["speed"] == 66, r
@@ -60,6 +61,7 @@ def test_one_wrong_bit_is_mended():
     b = aprs.line_bits(fr[0], head=5); assert unit(["R " + "".join(map(str, b))]) == ["-"]; b[60] ^= 1; b[200] ^= 1; b[333] ^= 1; assert unit(["R " + "".join(map(str, b))]) == ["-"]
 # --- the whole receiver --------------------------------------------------------------------------
 OPEN = typ("277") + "tap MENU\nwait 300\n"
+def menu(n): return "tap *\n" + ("tap DOWN\n" * n if n < 5 else "tap UP\n" * (8 - n)) + "tap MENU\nwait 200\n"          # 0 write 1 send 2 messages 3 callsign 4 locator 5 frequency 6 sound 7 clear
 def bits(*fr, level=0, lead=(), head=45):
     b = list(lead)
     for f in fr: b += aprs.line_bits(f, head=head, level=level)
@@ -76,12 +78,6 @@ def test_several_frames_in_one_transmission():
     assert len(texts(run(PC + OPEN + on_air(bits(F, aprs.ui("CT2BBB", ">second"), aprs.ui("CT3CCC", ">third"), head=8, lead=[0, 0, 0, 0, 0, 0, 0, 1] * 40))))) == 3
 def test_works_below_the_squelch():
     assert len(texts(run(PC + OPEN + ("uart %s\nwait 100\n%swait 400\n" % (HELLO, bits(F))) * 5))) == 5
-def test_settings_from_the_pc_are_safe_and_undone():
-    t = lambda *a: "uart %s\nwait 200\n" % pkt(0x0620, b"".join(struct.pack("<BH", *x) for x in a)); ok = lambda L: [p[6] for p in replies(L) if p[:2] == b"\x81\x0b"]
-    assert ok(run(PC + t((0x43, 0x3648)))) == [0]                                                      # not on another screen
-    for reg in (0x30, 0x36, 0x33, 0x37, 0x50, 0x38, 0x59, 0x00): assert ok(run(PC + OPEN + t((0x43, 0x3648), (reg, 0xFFFF)))) == [0], reg
-    rd = lambda r: "uart %s\n" % pkt(0x0601, bytes([r])); val = lambda L: [p[5] | p[6] << 8 for p in replies(L) if p[:2] == b"\x01\x06"]
-    v = val(run(PC + OPEN + rd(0x2B) + t((0x2B, 0x700), (0x58, 0xFFFF)) + rd(0x2B) + rd(0x58) + "tap EXIT\nwait 300\n" + rd(0x2B))); assert v[1] == 0x700 and v[2] == 0x1FFF and v[3] == v[0], v
 def test_damaged_frame_is_mended_and_marked():
     b = aprs.line_bits(F); b[600] ^= 1; L = run(PC + OPEN + on_air("bits %s\n" % aprs.pack_bits(b).hex()) + "shot mended\n"); p = [p for p in replies(L) if p[:2] == b"\x21\x06"]
     assert len(p) == 1 and p[0][4] & 0x80 and aprs.text(p[0][5:]) == aprs.text(F[:-2])
@@ -91,12 +87,15 @@ def test_list_order_and_selection():
     who = lambda i: aprs.ui("CT%dAA" % i, ">number %d" % i); s = "".join(on_air(bits(who(i))) for i in range(1, 5))
     img = lambda s: [l.split()[2][2048:] for l in run(OPEN + s) if l.startswith("SHOT")]
     a = img(s + "tap DOWN\ntap DOWN\ntap MENU\nshot a\n" + on_air(bits(who(9))) + "wait 5000\nshot b\n"); assert a[0][:1200] == a[1][:1200]          # what is being read stays
-    run(OPEN + "".join(on_air(bits(who(i))) for i in range(1, 16)) + "tap UP\n" + "tap DOWN\nshot l\n" * 12 + "long F\nshot m\n")
+    run(OPEN + "".join(on_air(bits(who(i))) for i in range(1, 16)) + "tap UP\n" + "tap DOWN\nshot l\n" * 12 + menu(7) + "shot m\n")
+def test_a_status_keeps_place_and_picture():
+    row = lambda s: next(l.split()[2] for l in run(OPEN + s + "shot a\n", with_home()) if l.startswith("SHOT")); fb = lambda h: [h[2 * (p * 128):2 * (p * 128 + 11)] for p in (1, 2)]
+    assert fb(row(on_air(bits(F)))) == fb(row(on_air(bits(F)) + on_air(bits(aprs.ui("CT1AAA-9", ">parked")))))
 def test_locator_is_kept_and_checked():
     out = os.path.join(TMP, "loc.bin"); keys = "tap 4\ntap 4\ntap 4\nwait 1100\ntap 6\nwait 1100\nlong 5\nlong 8\ntap 5\ntap 5\nwait 1100\ntap 7\ntap 7\ntap 7\nwait 1100\n"      # IM58KR
-    L = run(OPEN + "tap F\n" + keys + "shot locator\ntap MENU\nwait 300\nstate\nsave %s\n" % sim.wslpath(out)); b = open(out, "rb").read()
+    L = run(OPEN + menu(4) + keys + "shot locator\ntap MENU\nwait 300\nstate\nsave %s\n" % sim.wslpath(out)); b = open(out, "rb").read()
     assert b[0x1C28:0x1C30] == b"IM58KR\0\0" and b[:0x1C28] == EE[:0x1C28] and b[0x1C30:] == EE[0x1C30:], b[0x1C20:0x1C30]
-    run(OPEN + "tap F\ntap 2\ntap MENU\nsave %s\n" % sim.wslpath(out)); assert open(out, "rb").read() == EE                                    # nonsense is refused
+    run(OPEN + menu(4) + "tap 2\ntap MENU\nsave %s\n" % sim.wslpath(out)); assert open(out, "rb").read() == EE                                    # nonsense is refused
     e = bytearray(EE); e[0x1C28:0x1C30] = b"IM58KR\0\0"; p = os.path.join(TMP, "home.bin"); open(p, "wb").write(e)
     others = [aprs.ui("CT2BBB", "=4109.00N/00836.50W-Porto, on the hill since the morning with a new antenna and a flask of coffee"), aprs.ui("CQ0PRP-3", ">Repeater, no position"), aprs.ui("CT3CCC", ":CT1AAA-7 :see you at eight{3")]
     L = run(OPEN + "shot waiting\n" + "".join(on_air(bits(f)) for f in [others[0], F, others[1]]) + "wait 2000\nshot list\ntap DOWN\ntap MENU\nshot station\ntap MENU\ntap DOWN\ntap MENU\nshot far\ntap MENU\n" + on_air(bits(others[2]))[:-9] + "shot message\n", p)
@@ -137,7 +136,7 @@ def test_position_waits_for_a_free_channel():
     assert sent(run(OPEN + "sig 144.8 -80\nwait 300\nlong MENU\nwait 60000\nnosig\nwait 9000\n", with_home())) == []                                        # gives up
 def test_no_aprs_outside_the_band_plan():
     out = os.path.join(TMP, "plan.bin"); e = bytearray(open(with_home(), "rb").read()); p = os.path.join(TMP, "plan0.bin"); open(p, "wb").write(e)
-    L = run(typ("446100") + "tap MENU\nwait 300\n" + OPEN + "tap *\nwait 200\nlong MENU\nwait 3000\nstate\n", p); assert sent(L) == [] and last(L)["illegal"] == 0 and not any(l.startswith("PA") for l in L)
+    L = run(typ("446100") + "tap MENU\nwait 300\n" + OPEN + menu(5) + "long MENU\nwait 3000\nstate\n", p); assert sent(L) == [] and last(L)["illegal"] == 0 and not any(l.startswith("PA") for l in L)
 WRITE = on_air(bits(F)) + "tap 9\ntap 4\ntap 4\nwait 1100\ntap 4\ntap 4\ntap 4\nwait 1100\nshot aprs_write\ntap MENU\n"                                     # HI
 ACK = lambda t, src="CT1AAA-9", to="CT1AAA-7": bits(aprs.ui(src, ":%-9s:%s" % (to, t)))
 def test_message_is_repeated_until_acknowledged():
@@ -148,8 +147,22 @@ def test_messages_for_me_are_acknowledged():
     L = run(OPEN + on_air(ACK("Hello there{4B", "CT2BBB-1")) + "wait 3000\nshot aprs_msg\n", with_home()); assert sent(L) == [(14480000, "CT1AAA-7>APZUVK,WIDE1-1,WIDE2-1::CT2BBB-1 :ack4B")], sent(L)
     for x in (ACK("no number", "CT2BBB-1"), ACK("ack01", "CT2BBB-1"), ACK("other{1", "CT2BBB-1", "CT1AAA-5"), ACK("other{1", "CT2BBB-1", "CT1AAAA")): assert sent(run(OPEN + on_air(x) + "wait 9000\n", with_home())) == []
     assert sent(run(typ("7323") + "tap MENU\ntap UP\ntap MENU\n" + "tap EXIT\n" * 5 + OPEN + on_air(ACK("Hello{1", "CT2BBB-1")) + "wait 5000\n", with_home())) == []         # Msg receipts off
+def test_messages_for_me_are_kept_and_shown():
+    img = lambda L: [l.split()[2] for l in L if l.startswith("SHOT")]; beacon = on_air(bits(aprs.ui("CT2BBB-1", ">just a beacon"))) + "wait 3000\n"
+    say = on_air(ACK("Hello there{4B", "CT2BBB-1")) + "wait 3000\n"
+    a = img(run(OPEN + say + "shot a\n" + beacon + "tap EXIT\n" + menu(2) + "shot b\n", with_home())); assert a[0][256:1500] == a[1][256:1500]                 # a beacon does not wipe it
+    L = run(OPEN + say + "tap MENU\ntap 6\ntap MENU\nwait 2500\nstate\n", with_home()); assert sent(L)[-1][1].endswith(":CT2BBB-1 :M{01") and last(L)["scr"] == 11          # MENU replies
+    b = img(run(OPEN + say + say + menu(2) + "shot c\n", with_home())) + img(run(OPEN + say + menu(2) + "shot c\n", with_home())); assert b[0][256:1500] == b[1][256:1500]        # repeated, kept once
+    t = lambda on: len([l for l in run((ALERT if on else "") + OPEN + say + on_air(bits(F)) + "state\n", with_home()) if l.startswith("TONE") and l.endswith("speaker")]); assert t(False) == 0 and t(True) >= 2
+    assert len(texts(run(ALERT + PC + OPEN + say + "uart %s\n" % HELLO + on_air(bits(F)), with_home()))) == 2                                                        # hears on after the sound
+def test_editors_return_to_the_aprs_screen():
+    for n in (3, 4): s = states(run(OPEN + menu(n) + "state\ntap EXIT\nwait 100\nstate\n", with_home())); assert [x["scr"] for x in s] == ["8", "11"], (n, s)
+    s = states(run(OPEN + on_air(bits(F)) + "tap 9\nstate\ntap EXIT\nwait 100\nstate\ntap EXIT\nstate\n", with_home())); assert [x["scr"] for x in s] == ["8", "11", "0"], s
+def test_every_view_can_be_reached_and_drawn():
+    r = random.Random(2); keys = ["UP", "DOWN", "MENU", "EXIT", "*", "9", "SIDE1", "5"]
+    for seed in range(4): run(OPEN + on_air(bits(F)) + on_air(ACK("A long message with many words to read, all the way to the end{1", "CT2BBB-1")) + "".join("%s %s\nshot x\n" % ("tap" if r.random() < .93 else "long", r.choice(keys)) + ("tap *\n" if i % 9 == 0 else "") for i in range(120)), with_home())
 def test_own_packets_from_a_repeater_are_not_listed():
-    f = aprs.ui("CT1AAA-7", "=3843.75N/00907.50W[", path=("CQ0PRP-3*",)); a, b = [l.split()[2][:1024 * 2 // 8] for l in run(OPEN + "shot a\n" + on_air(bits(f)) + "wait 3000\nshot b\n", with_home()) if l.startswith("SHOT")]; assert a == b
+    f = aprs.ui("CT1AAA-7", "=3843.75N/00907.50W[", path=("CQ0PRP-3*",)); a, b = [l.split()[2][:80] for l in run(OPEN + "shot a\n" + on_air(bits(f)) + "wait 3000\nshot b\n", with_home()) if l.startswith("SHOT")]; assert a == b
 def test_every_length_and_content_is_framed_right():
     r = random.Random(9); L = []
     for i in range(300): t = "".join(chr(r.choice([r.randrange(32, 127), 126, 63])) for _ in range(r.randrange(0, 81))); L.append(t)

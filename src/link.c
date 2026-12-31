@@ -126,7 +126,6 @@ static void handle(const uint8_t *c, uint16_t len)
         case 0x0B11:                                 // UVKx-FW: a tone on the speaker {hz, ms, settle ms, gain}
             ack(id, len >= 11 && u16(c + 6) <= 2000 && u16(c + 8) <= 500 && radio_try_tone(u16(c + 4), u16(c + 6), u16(c + 8), c[10]));
             break;
-        case 0x0620: ack(id, len >= 4 && aprs_try(c + 4, len - 4)); break;       // UVKx-FW: APRS receiver settings to try
         case 0x0B12:                                 // UVKx-FW: crash on purpose, to see that the radio recovers
             if (len >= 8 && u32(c + 4) == 0x21475542) hal_crash();   // "BUG!"
             break;

@@ -81,6 +81,7 @@ static void draw_input(input_t *in, int y)
 static input_t ed;
 static char ed_buf[40], *ed_dst;
 static const char *ed_title;
+static const screen_t *ed_back;
 static void (*ed_done)(void);
 
 void edit_open(const char *t, char *buf, uint8_t max, void (*done)(void))
@@ -88,12 +89,14 @@ void edit_open(const char *t, char *buf, uint8_t max, void (*done)(void))
     ed_title = t; ed_dst = buf; ed_done = done;
     strcpy(ed_buf, buf);
     ed = (input_t){ed_buf, max, K_NONE, 0, false, 0};
+    ed_back = &scr_home;
     ui_go(&scr_edit);
 }
+void edit_back(const screen_t *s) { ed_back = s; }
 static void e_key(uint8_t k, uint8_t ev)
 {
-    if (k == K_EXIT && ev == EV_TAP) ui_go(&scr_home);
-    else if (k == K_MENU && ev == EV_TAP) { strcpy(ed_dst, ed_buf); ui_go(&scr_home); ed_done(); }
+    if (k == K_EXIT && ev == EV_TAP) ui_go(ed_back);
+    else if (k == K_MENU && ev == EV_TAP) { strcpy(ed_dst, ed_buf); ed_done(); ui_go(ed_back); }
     else input_key(&ed, k, ev);
 }
 static void e_draw(void)
@@ -102,7 +105,7 @@ static void e_draw(void)
     draw_input(&ed, 26);
     gfx_box(0, 38, 128, 1, SET);
     if (input_pending(&ed)) { draw_keys(&ed, 44); return; }
-    gfx_small(0, 47, "MENU save    F erase");
+    gfx_small(0, 47, ed_title[1] == 'O' ? "MENU send    F erase" : "MENU save    F erase");      // "TO ..."
     gfx_small(0, 57, "* numbers    EXIT cancel");
 }
 const screen_t scr_edit = {0, 0, e_key, ui_redraw, e_draw};

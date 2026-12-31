@@ -222,9 +222,16 @@ static uint32_t root(uint64_t v)
     return r;
 }
 
+static const uint16_t cosine[19] = {16384, 16322, 16135, 15826, 15396, 14849, 14189, 13421, 12551, 11585, 10531, 9397, 8192, 6924, 5604, 4240, 2845, 1428, 0};
+int32_t place_cos(int deg)
+{
+    deg = (deg + 2) % 360;
+    if (deg > 180) deg = 360 - deg;
+    return deg > 90 ? -(int32_t)cosine[(180 - deg) / 5] : cosine[deg / 5];
+}
+
 uint32_t place_distance(const place_t *a, const place_t *b, uint16_t *bearing)
 {
-    static const uint16_t cosine[19] = {16384, 16322, 16135, 15826, 15396, 14849, 14189, 13421, 12551, 11585, 10531, 9397, 8192, 6924, 5604, 4240, 2845, 1428, 0};
     int32_t dlon = b->lon - a->lon;
     if (dlon > 180 * DEG) dlon -= 360 * DEG;
     if (dlon < -180 * DEG) dlon += 360 * DEG;
@@ -277,6 +284,7 @@ static void position(report_t *r, cut_t *c)
         if ((a | b | d | e | f | g) < 0 || p[4] != '.' || p[14] != '.' || (ns != 'N' && ns != 'S') || (ew != 'E' && ew != 'W')) return;
         const int32_t lat = a * DEG + b * 1000 + d * 10, lon = e * DEG + f * 1000 + g * 10;
         if (!set_place(r, ns == 'S' ? -lat : lat, ew == 'W' ? -lon : lon)) return;
+        r->symbol = p[18];
         c->p += 19;
         if (c->end - c->p >= 7 && c->p[3] == '/' && num(c->p, 3) >= 0 && num(c->p + 4, 3) >= 0 && p[18] != '_') {   // course/speed, not wind
             set_motion(r, num(c->p, 3), num(c->p + 4, 3) * 1852 / 1000);
@@ -286,7 +294,7 @@ static void position(report_t *r, cut_t *c)
         uint32_t y = 0, x = 0;
         for (int i = 1; i < 9; i++) if (p[i] < '!' || p[i] > '{') return;
         for (int i = 0; i < 4; i++) { y = y * 91 + p[1 + i] - 33; x = x * 91 + p[5 + i] - 33; }
-        if (set_place(r, 90 * DEG - (int32_t)((uint64_t)y * DEG / 380926), (int32_t)((uint64_t)x * DEG / 190463) - 180 * DEG)) c->p += 13;
+        if (set_place(r, 90 * DEG - (int32_t)((uint64_t)y * DEG / 380926), (int32_t)((uint64_t)x * DEG / 190463) - 180 * DEG)) { r->symbol = p[9]; c->p += 13; }
     }
 }
 
@@ -315,9 +323,29 @@ static void mic_e(report_t *r, cut_t *c, const uint8_t *dest)
     const int32_t lon = deg * DEG + min * 1000 + (p[2] - 28) * 10;
     if (!set_place(r, HIGH(3) ? lat : -lat, HIGH(5) ? -lon : lon)) return;
     set_motion(r, crs, kn * 1852 / 1000);
+    r->symbol = p[6];
     c->p += 8;
     if (c->p < c->end && (*c->p == '`' || *c->p == '\'' || *c->p == '>' || *c->p == ']' || *c->p == ' ')) c->p++;    // kind of radio
     if (c->end - c->p >= 4 && c->p[3] == '}') c->p += 4;                                              // altitude
+}
+
+// A weather station speaks in codes: 220/004g005t077 is wind from 220 at 4 mph, gusts, 77 F.
+static bool weather(char *d, const cut_t *c)
+{
+    const uint8_t *p = c->p;
+    if (c->end - p < 7 || p[3] != '/') return false;
+    const int from = num(p, 3), mph = num(p + 4, 3);
+    int f = -1000;
+    for (const uint8_t *q = p + 7; q + 4 <= c->end && f == -1000; q++) if (*q == 't') {
+        if (q[1] == '-') { f = num(q + 2, 2); f = f < 0 ? -1000 : -f; } else { f = num(q + 1, 3); if (f < 0) f = -1000; }
+    }
+    if (f == -1000) return false;
+    const int t = (f - 32) * 50 / 9;                       // tenths
+    if (t < 0) *d++ = '-';
+    d = s_int(d, (t < 0 ? 5 - t : t + 5) / 10);
+    d = s_str(d, " C");
+    if (from >= 0 && mph >= 0) { d = s_int(s_str(d, ", "), mph * 1609 / 1000); d = s_pad(s_str(d, " km/h from "), from, 3); }
+    return true;
 }
 
 static void copy(char *d, const uint8_t *s, int n, int max)
@@ -361,6 +389,6 @@ bool aprs_parse(report_t *r, const uint8_t *f, uint16_t n)
         case '>': break;
         default: c.p--;                                // telemetry and all the rest: as it is
     }
-    copy(r->text, c.p, c.end - c.p, REP_TEXT);
+    if (r->symbol != '_' || !weather(r->text, &c)) copy(r->text, c.p, c.end - c.p, REP_TEXT);
     return r->name[0];
 }

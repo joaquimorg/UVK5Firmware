@@ -18,8 +18,6 @@ typedef struct {
 
 extern const screen_t scr_home, scr_palette, scr_spectrum, scr_radar, scr_msg, scr_diary, scr_find, scr_fm, scr_edit, scr_about, scr_pick, scr_aprs;
 void aprs_locator(void);
-bool aprs_try(const uint8_t *p, uint16_t n);
-
 void ui_init(void);
 void ui_tick(void);
 void ui_go(const screen_t *s);
@@ -35,6 +33,7 @@ bool fm_playing(void);
 void palette_open(uint8_t digit);            // K_NONE for an empty query
 void pick_open(uint8_t option, const screen_t *from);
 void edit_open(const char *title, char *buf, uint8_t max, void (*done)(void));
+void edit_back(const screen_t *s);           // where the editor just opened returns to, unless it is the main screen
 
 // Multi-tap text entry shared by messages and the editor.
 typedef struct { char *buf; uint8_t max, last, idx; bool numbers; uint32_t at; } input_t;

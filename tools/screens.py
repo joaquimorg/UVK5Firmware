@@ -24,7 +24,7 @@ def eeprom():
     for base in (0x1E00, 0x1E60):
         for lv in range(10):
             for r, v in enumerate((60+lv*3, 56+lv*3, 45-lv*2, 50-lv*2, 20-lv, 22-lv)): e[base+r*16+lv] = v
-    e[0x1C28:0x1C30] = b"IM58KR\0\0"
+    e[0x1C28:0x1C30] = b"IM58KR\0\0"; e[0x1C50:0x1C60] = b"N0CALL".ljust(16, b"\0")
     for b in range(7): e[0x1ED0+b*16:0x1ED0+b*16+9] = bytes([50]*3+[100]*3+[140]*3)
     e[0x1F40:0x1F4C] = struct.pack("<6H", 1262, 1755, 1886, 1913, 2070, 2300)
     e[0x1F80:0x1F85] = bytes([3, 8, 14, 19, 24]); e[0x1F88:0x1F90] = bytes([5, 0, 70, 0, 80, 0, 44, 14])
@@ -39,7 +39,8 @@ TALK = "sig 145.5 -84\nwait 2600\nnosig\nwait 6000\nsig 145.5 -92\nwait 1500\nno
 def heard(level, *a, **k): return "sig 144.8 %d\nwait 100\nbits %s\nnosig\nwait 1500\n" % (level, aprs.pack_bits(aprs.line_bits(aprs.ui(*a, **k))).hex())
 SCENES = {
     "aprs": "tap MENU\n" + "tap DOWN\n" * 6 + "tap MENU\nwait 300\n" + heard(-97, "BOB-10", "!3926.40N/00812.10W#Hill top repeater") + "wait 65000\n" + heard(-104, "CAROL-9", "=3911.20N/00902.35W>214/042On the way home", path=("BOB-10*", "WIDE2-1"))
-          + "wait 9000\n" + heard(-81, "ALICE-7", "!3848.10N/00917.60W[Walking the dog") + "shot aprs\ntap DOWN\ntap MENU\nshot aprs-station\n",
+          + "wait 9000\n" + heard(-81, "ALICE-7", "!3848.10N/00917.60W[Walking the dog") + "shot aprs\ntap DOWN\ntap MENU\nshot aprs-station\ntap MENU\nshot aprs-menu\ntap EXIT\n"
+          + heard(-90, "CAROL-9", ":N0CALL-7 :Traffic on the bridge, home at eight{1") + "shot aprs-message\n",
     "focus": TALK + "wait 9000\nshot focus\nsig 145.5 -74\nwait 900\nshot focus-receive\n",
     "ab": AB + TALK + "wait 7000\nshot ab\nsig 145.5 -74\nwait 900\nshot ab-receive\nnosig\nwait 500\nptt 1\nwait 4200\nshot ab-transmit\nptt 0\n"
           "tap 2\ntap MENU\nwait 1500\nshot ab-repeater\n",
