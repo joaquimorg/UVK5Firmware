@@ -13,12 +13,16 @@ uint8_t msg_unread;
 
 static uint8_t  rx[MSG_FRAME + 2], rx_n;
 static bool     rx_on;
-static uint32_t wait_at, ack_at;
+static uint32_t wait_at, ack_at, ping_at;
 static uint8_t  seq, ack_seq, ack_rssi, ack_vfo;     // answer on the VFO the message came in
+static uint16_t ack_delay;
+static uint32_t ack_freq;
+static bool     pinging, ack_ping;
 static uint8_t  seen_seq, seen_sum;       // drops repeats of the frame just heard
 
 #define EE_MSG 0x1C60                     // 4 x 40 bytes
 #define ACK_TIMEOUT 6000
+#define PING_TIMEOUT 10000                 // several stations answer a ping, one after the other
 
 static const char ESC3[] = "\x1b\x1b\x1b";
 
@@ -177,6 +181,7 @@ static bool send_text(const char *text, uint8_t len, const char *shown, uint8_t 
     msg_frame_build(f, text, len, ++seq);
     if (!send_frame(f, cfg.cur)) return false;
     push("", shown, flags | MF_MINE | MF_WAIT);
+    pinging = flags & MF_PING;
     wait_at = hal_stamp();
     persist();
     ui_redraw();
@@ -186,7 +191,38 @@ static bool send_text(const char *text, uint8_t len, const char *shown, uint8_t 
 bool msg_send(const char *t) { return *t && send_text(t, strlen(t), t, 0); }
 bool msg_ping(void) { return send_text("\x1b\x1b\x1bPING", 7, "Ping", MF_PING); }
 bool msg_busy(void) { return wait_at || ack_at; }
-bool msg_expecting(void) { return wait_at && hal_ms() - wait_at < 2500; }
+bool msg_expecting(void) { return (ack_at && ack_ping) || (wait_at && hal_ms() - wait_at < (pinging ? PING_TIMEOUT : 2500)); }
+
+// Every station that hears a ping answers it, so each picks its own moment.
+static uint16_t dice(void)
+{
+    const uint32_t now = hal_ms();
+    uint8_t b[sizeof(cfg.call) + 6];
+    const uint16_t n1 = bk_read(0x67), n2 = bk_read(0x65);
+    memcpy(b, cfg.call, sizeof(cfg.call));
+    memcpy(b + sizeof(cfg.call), &now, 4);
+    b[sizeof(b) - 2] = n1; b[sizeof(b) - 1] = n2;
+    return crc16(b, sizeof(b)) >> 4;
+}
+
+uint8_t msg_turn(void) { return ack_at && ack_ping ? ack_vfo : 2; }
+
+static void answer(uint8_t on, uint8_t sq, uint8_t rssi, bool ping)
+{
+    ack_seq = sq; ack_rssi = rssi; ack_vfo = on; ack_ping = ping;
+    ack_freq = radio_tx_freq(&vfo[on]);
+    ack_delay = ping ? 400 + dice() % 16 * 100 : 400;
+    ack_at = ping_at = hal_stamp();
+}
+
+static bool already(const char *who)          // answered our last ping before
+{
+    for (int i = 0; i < MSG_KEEP; i++) {
+        if (!strcmp(msg_log[i].who, who)) return true;
+        if (msg_log[i].flags & MF_MINE) break;
+    }
+    return false;
+}
 
 static void clean(char *d, const uint8_t *s, int n)
 {
@@ -203,6 +239,7 @@ void msg_frame_in(const uint8_t f[MSG_FRAME])
     const bool ours = f[48] == 'E';
     if (ours && crc16(f, 50) != (f[50] | f[51] << 8)) return;
     clean(who, f + 32, MSG_ID);
+    const uint8_t on = rxv;                           // the sound of a message brings the receiver back to the selected VFO
     const uint8_t rssi = clampi(-radio_dbm(radio_rx_freq(&vfo[rxv])), 0, 255);
 
     if (!memcmp(f + 2, ESC3, 3)) {
@@ -211,16 +248,23 @@ void msg_frame_in(const uint8_t f[MSG_FRAME])
                 msg_t *m = &msg_log[i];
                 if (!(m->flags & MF_MINE)) continue;
                 if (ours && f[9] != seq) break;        // acknowledges something older
+                if (m->flags & MF_PING && m->flags & MF_ACKED) {       // one more station heard the ping
+                    if (!wait_at || already(*who ? who : "?")) break;
+                    push(*who ? who : "?", "Heard your ping", 0)->rssi = rssi;
+                    persist();
+                    ui_redraw();
+                    break;
+                }
                 strcpy(m->who, *who ? who : "?");
                 m->flags = (m->flags | MF_ACKED) & ~MF_WAIT;
                 m->rssi = ours ? f[10] : 0;
-                wait_at = 0;
+                if (!(m->flags & MF_PING)) wait_at = 0;
                 persist();
                 ui_redraw();
                 break;
             }
         } else if (!memcmp(f + 5, "PING", 4) && cfg.ack) {
-            ack_seq = f[49]; ack_rssi = rssi; ack_vfo = rxv; ack_at = hal_stamp();
+            answer(on, f[49], rssi, true);
         }
         return;
     }
@@ -234,18 +278,23 @@ void msg_frame_in(const uint8_t f[MSG_FRAME])
         persist();
         ui_message_arrived();
     }
-    if (cfg.ack) { ack_seq = f[49]; ack_rssi = rssi; ack_vfo = rxv; ack_at = hal_stamp(); }
+    if (cfg.ack) answer(on, f[49], rssi, false);
 }
 
 void msg_tick(void)
 {
     const uint32_t now = hal_ms();
-    if (wait_at && now - wait_at > ACK_TIMEOUT) {
+    if (wait_at && now - wait_at > (pinging ? PING_TIMEOUT : ACK_TIMEOUT)) {
         wait_at = 0;
         for (int i = 0; i < MSG_KEEP; i++) msg_log[i].flags &= ~MF_WAIT;
         ui_redraw();
     }
-    if (ack_at && now - ack_at > 400 && radio_state != RS_RX && radio_state != RS_TX) {
+    // Too late (the radio was sweeping) or tuned elsewhere meanwhile: no answer is better than a stray one.
+    if (ack_at && (now - ack_at > 5000 || radio_tx_freq(&vfo[ack_vfo]) != ack_freq)) ack_at = 0;
+    if (ack_at && ack_ping && radio_occupied()) {       // another station answers first: take a new turn after it
+        ack_delay = 100 + dice() % 12 * 100;
+        ack_at = now - ping_at > PING_TIMEOUT - 2500 ? 0 : hal_stamp();
+    } else if (ack_at && now - ack_at > ack_delay && radio_state != RS_RX && radio_state != RS_TX) {
         char t[9];
         uint8_t f[MSG_FRAME];
         memcpy(t, "\x1b\x1b\x1bRCVD", 7);
@@ -253,5 +302,5 @@ void msg_tick(void)
         ack_at = 0;
         msg_frame_build(f, t, 9, ack_seq);
         send_frame(f, ack_vfo);
-    } else if (ack_at && now - ack_at > 5000) ack_at = 0;
+    }
 }

@@ -92,10 +92,12 @@ void ui_status(const char *title)
     gfx_box(0, 0, w + 4, 7, XOR);
     int x = 127;
     const uint8_t pc = battery_percent();
-    gfx_box(x - 12, 1, 12, 5, SET);
-    gfx_box(x - 11, 2, 10, 3, CLR);
-    gfx_box(x - 11, 2, (pc * 10 + 50) / 100, 3, SET);
-    gfx_box(x, 2, 1, 3, SET);
+    if (!battery_low() || hal_ms() / 500 & 1) {         // blinks when it needs charging
+        gfx_box(x - 12, 1, 12, 5, SET);
+        gfx_box(x - 11, 2, 10, 3, CLR);
+        gfx_box(x - 11, 2, (pc * 10 + 50) / 100, 3, SET);
+        gfx_box(x, 2, 1, 3, SET);
+    }
     x -= 15;
     s_int(b, pc);
     if (battery_charging()) s_str(b, "+");
@@ -213,6 +215,39 @@ static void ptt_edge(bool on)
     dirty = true;
 }
 
+// Counts down the last seconds of the transmission time limit, on the screen and with the light.
+static void limit_tick(void)
+{
+    static char b[16];
+    static uint8_t shown;
+    if (radio_state != RS_TX) {
+        if (shown && keys_ptt()) ui_toast("TX time limit");
+        if (shown && lit) hal_backlight(cfg.bright);
+        shown = 0;
+        return;
+    }
+    const int32_t left = (int32_t)(cfg.tot * 60000u - (hal_ms() - radio_tx_since)) / 1000 + 1;
+    if (left > 10 || left < 1 || left == shown) return;
+    shown = left;
+    s_str(s_int(s_str(b, "TX ends in "), left), " s");
+    ui_toast(b);
+    if (lit) hal_backlight(left & 1 ? cfg.bright : 1);
+}
+
+// Says so when the battery is nearly empty, and again every five minutes. Transmitting pulls
+// the voltage down, so it is not judged until a while after that.
+static void battery_warn(void)
+{
+    static uint32_t tx_at, warned_at;
+    const uint32_t now = hal_ms();
+    if (radio_state == RS_TX) tx_at = hal_stamp();
+    if (!battery_low() || radio_state == RS_TX || radio_state == RS_RX || msg_busy() || (tx_at && now - tx_at < 10000)) return;
+    if (warned_at && now - warned_at < 300000) return;
+    warned_at = hal_stamp();
+    ui_toast("Battery low");
+    if (cfg.beep & 1 && !radio_owned && !fm_playing()) { radio_wake(); radio_beep(880, 120); radio_beep(587, 200); }
+}
+
 void ui_init(void)
 {
     msg_init();
@@ -236,7 +271,6 @@ void ui_tick(void)
     if (click) noisy_at = now;
     if (click && cfg.beep & 2 && !cfg.lock) radio_click(click == 2 ? 1500 : 1000);
     while (keys_next(&k, &ev)) {
-        const bool dark = !lit && cfg.light;
         ui_light();
         radio_wake();
         dirty = true;
@@ -248,17 +282,17 @@ void ui_tick(void)
             continue;
         }
         if (radio_state == RS_TX) { if (k == K_SIDE1 && ev == EV_TAP) radio_tone(1750, 500); continue; }
-        (void)dark;
         cur->key(k, ev);
     }
     vox_tick();
+    limit_tick();
     if (cur->tick) cur->tick();
     if (!radio_owned && now - feed_at >= 100) {
         feed_at = now;
         diary_feed(radio_rx_freq(&vfo[rxv]), vfo[rxv].ch, radio_level, radio_state == RS_RX && !radio_monitor);
     }
     if (radio_state == RS_RX && !radio_monitor) ui_light();
-    if (now - bat_at >= 500) { bat_at = now; battery_tick(); dirty = true; }
+    if (now - bat_at >= 500) { bat_at = now; battery_tick(); battery_warn(); dirty = true; }
     if (toast && (int32_t)(now - toast_until) > 0) { toast = 0; dirty = true; }
     light_tick();
     if (dirty && now - drawn_at >= 40) draw();

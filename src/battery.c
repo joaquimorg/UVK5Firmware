@@ -29,6 +29,8 @@ uint16_t battery_mv(void) { return (uint32_t)raw * 7600 / cal; }
 bool battery_charging(void) { return cur >= 501; }
 bool battery_critical(void) { return battery_mv() < 6300; }
 
+bool battery_low(void) { return battery_mv() < 6820 && !battery_charging(); }      // 5 %
+
 uint8_t battery_percent(void)
 {
     static const uint16_t c[6][2] = {{8320, 100}, {8130, 95}, {7400, 60}, {7070, 21}, {6820, 5}, {6300, 0}};

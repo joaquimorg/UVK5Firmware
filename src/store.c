@@ -3,6 +3,7 @@
 #include "store.h"
 #include "dcs.h"
 #include "hal.h"
+#include "link.h"
 #include "radio.h"
 #include "roger.h"
 #include "util.h"
@@ -199,6 +200,7 @@ static void import_defaults(void)
 
 void store_init(void)
 {
+    dirty_at = 0;                                    // what the PC wrote wins over a change still to be saved
     uint8_t b[40], r[16];
     ch_reload();
     for (int i = 0; i < 40; i += 8) hal_ee_read(EE_OWN + i, b + i, 8);
@@ -232,7 +234,7 @@ void store_dirty(void) { dirty_at = hal_stamp(); }
 
 void store_tick(void)
 {
-    if (!dirty_at || hal_ms() - dirty_at < 2000 || radio_state == RS_TX) return;
+    if (!dirty_at || hal_ms() - dirty_at < 2000 || radio_state == RS_TX || link_writing()) return;
     uint8_t b[40] = {0}, r[16];
     dirty_at = 0;
     for (int i = 0; i < 2; i++) {

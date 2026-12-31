@@ -36,6 +36,7 @@ bool msg_send(const char *text);      // false when transmitting is not possible
 bool msg_ping(void);
 void msg_tick(void);
 bool msg_busy(void);                  // expecting or preparing an acknowledgement
+uint8_t msg_turn(void);                 // VFO on which a ping waits for its answer, 2 if none
 bool msg_expecting(void);             // just sent one: stay on its VFO for the receipt
 bool msg_receiving(void);
 void msg_modem_rx(void);              // called by the radio core

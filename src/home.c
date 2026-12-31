@@ -271,10 +271,12 @@ static void naming_done(void) { ch_save(naming_ch, &V); store_dirty(); ui_toast(
 
 void home_save_channel(bool rename)
 {
-    naming_ch = V.ch != CH_NONE ? V.ch : ch_find(V.rx) >= 0 ? ch_find(V.rx) : ch_free();
+    static char title[16];
+    if (rename && V.ch == CH_NONE) { ui_toast("Not a channel"); return; }
+    naming_ch = V.ch != CH_NONE ? V.ch : ch_free();       // a frequency never replaces a channel
     if (naming_ch == CH_NONE) { ui_toast("Memory full"); return; }
-    if (!rename && V.ch == CH_NONE) strcpy(V.name, ch_name(naming_ch));
-    edit_open(rename ? "RENAME" : "SAVE CHANNEL", V.name, NAME_LEN, naming_done);
+    s_int(s_str(title, rename ? "RENAME CH " : "SAVE AS CH "), naming_ch + 1);
+    edit_open(title, V.name, NAME_LEN, naming_done);
 }
 
 const screen_t scr_home = {0, 0, h_key, h_tick, h_draw};

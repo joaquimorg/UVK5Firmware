@@ -20,6 +20,9 @@ int16_t  radio_level = -130;
 uint32_t radio_tx_since, radio_sleeps;
 
 static uint16_t gpio_out;
+static uint8_t  path;              // front end filter in use: 1 UHF, 2 VHF, 0 neither
+static bool     wrong[2];          // the VFO is held by a carrier that is not for us (other tone)
+static uint32_t busy_at;           // since when, 0 if not
 static uint8_t  sql_tab[2][6];     // [vhf][open rssi, close rssi, open noise, close noise, close glitch, open glitch]
 static uint8_t  af_vol = 58, af_dac = 14, mic_gain[5];
 static uint32_t quiet_since, hop_at, sleep_at;
@@ -75,7 +78,8 @@ static void bk_gpio(uint8_t pin, bool on)
 }
 static void bk_freq(uint32_t f) { bk_write(0x38, f); bk_write(0x39, f >> 16); }
 static void bk_af(uint8_t af) { bk_write(0x47, 6u << 12 | af << 8 | 1u << 6); }
-static void bk_path(uint32_t f) { bk_gpio(G_VHF, f < 28000000); bk_gpio(G_UHF, f >= 28000000); }
+static uint8_t path_for(uint32_t f) { return f < 28000000 ? 2 : 1; }
+static void bk_path(uint32_t f) { path = path_for(f); bk_gpio(G_VHF, path == 2); bk_gpio(G_UHF, path == 1); }
 static void bk_pa(uint8_t bias, uint32_t f) { bk_write(0x36, bias << 8 | 1u << 7 | (f < 28000000 ? 0x08 : 0x22)); }
 static void bk_rx_on(void) { bk_write(0x37, 0x1F0F); bk_write(0x30, 0); bk_write(0x30, 0xBFF1); }
 static uint16_t tone_word(uint16_t hz) { return (hz * 1353245u + 65536u) >> 17; }
@@ -153,6 +157,7 @@ static void rx_program(const vfo_t *v)
 {
     strong = 0;
     hold = 0;
+    busy_at = 0;
     const uint32_t f = radio_rx_freq(v);
     hal_speaker(false);
     bk_gpio(G_GREEN, false);
@@ -231,6 +236,7 @@ void radio_init(void)
     bk_write(0x1F, 0x5454);
     bk_write(0x3E, 0xA037);
     gpio_out = 0x9000;
+    path = 0;
     bk_write(0x33, gpio_out);
     bk_write(0x3F, 0);
     hal_ee_read(0x1F80, c, 5);
@@ -259,6 +265,7 @@ void radio_retune(void)
 {
     if (radio_owned) return;
     radio_state = RS_IDLE;
+    wrong[0] = wrong[1] = false;
     rxv = cfg.cur;
     rx_program(&vfo[rxv]);
     audio(&vfo[rxv], false);
@@ -285,6 +292,15 @@ static void rx_poll(void)
         quiet_since = now - 10000 + 40;
         strong = 0;
         hold = 0;
+        busy_at = 0;
+        return;
+    }
+    if (!cfg.dual && rxv != cfg.cur) { radio_retune(); return; }            // only dual watch may leave the selected VFO
+    if (cfg.dual && msg_turn() < 2 && msg_turn() != rxv && radio_state != RS_RX) {      // an answer is due there: listen for a gap
+        rxv = msg_turn();
+        rx_program(&vfo[rxv]);
+        audio(&vfo[rxv], false);
+        quiet_since = hop_at = now;
         return;
     }
     const uint16_t st = bk_read(0x0C);
@@ -295,6 +311,7 @@ static void rx_poll(void)
         const uint16_t ev = bk_read(0x02);
         if (ev & 1u << 10) tail = true;
         msg_modem_event(ev);
+        if (ev & 2) return;                                             // a frame came in and the receiver was tuned again
     }
     if (!sq) tail = false;
     const bool open = radio_monitor || (sq && tone_ok(st) && !tail && !msg_receiving());
@@ -306,11 +323,19 @@ static void rx_poll(void)
         quiet_since = now;
         heard = true;
     }
-    if (open || msg_receiving() || sq) { quiet_since = now; return; }
-    if (seen != NOTHING && now - hop_at < 250) return;                 // something there: give the chip time to decide
+    if (open || msg_receiving()) { busy_at = 0; quiet_since = now; return; }
+    if (sq) {
+        // A carrier without our tone: wait long enough for the tone, or for a message that follows
+        // its carrier by almost a second. After that it must not keep us from the other VFO or from
+        // saving power, and as long as it stays there it only gets short visits.
+        if (!busy_at) busy_at = hal_stamp();
+        if (now - busy_at < (wrong[rxv] ? 500u : 1200u)) { if (!wrong[rxv]) quiet_since = now; return; }
+    } else busy_at = 0;
+    if (!sq && seen != NOTHING && now - hop_at < 250) return;                 // something there: give the chip time to decide
     if (ext.vox && st & 4) return;                                      // somebody talks into this radio
     if (cfg.dual && !msg_expecting() && now - hop_at >= (ext.vox ? 120u : 40u) && now - quiet_since >= (!heard ? 40u : ext.reply ? 5000u : 3000u)) {
         heard = false;
+        wrong[rxv] = sq;
         rxv ^= 1;
         rx_program(&vfo[rxv]);
         audio(&vfo[rxv], false);
@@ -322,6 +347,7 @@ static void rx_poll(void)
         bk_write(0x37, 0x1D00);
         bk_gpio(G_RX, false);
         radio_state = RS_SLEEP;
+        wrong[rxv] = sq;
         radio_sleeps++;
         sleep_at = now;
     }
@@ -517,9 +543,8 @@ void radio_sweep_bw(uint32_t step)
 
 int16_t radio_measure(uint32_t f)
 {
-    static bool vhf;
     bk_freq(f);
-    if (vhf != (f < 28000000)) { vhf = !vhf; bk_path(f); }
+    if (path != path_for(f)) bk_path(f);
     bk_write(0x30, 0);
     bk_write(0x30, 0xBFF1);
     hal_delay_us(700);
@@ -550,6 +575,9 @@ bool radio_answering(void)
 
 bool radio_voice(void) { return ext.vox && bk_read(0x0C) & 4; }
 
+// Somebody else is on the frequency, whatever the tone.
+bool radio_occupied(void) { return radio_state == RS_RX || busy_at; }
+
 bool radio_carrier(void) { return carrier(bk_read(0x0C), glance()); }
 
 // Is somebody really there? Strength alone cannot tell a signal from local noise.
@@ -571,6 +599,7 @@ bool radio_find_start(void)
     bk_write(0x3F, 0);
     bk_gpio(G_VHF, false);                           // both filters off: only strong, nearby signals
     bk_gpio(G_UHF, false);
+    path = 0;
     bk_write(0x32, 0x0245);
     return true;
 }

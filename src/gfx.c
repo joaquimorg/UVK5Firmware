@@ -18,8 +18,12 @@ void gfx_px(int x, int y, uint8_t m)
 
 void gfx_box(int x, int y, int w, int h, uint8_t m)
 {
-    for (int j = y; j < y + h; j++)
-        for (int i = x; i < x + w; i++) gfx_px(i, j, m);
+    const int x0 = clampi(x, 0, 128), x1 = clampi(x + w, 0, 128), y0 = clampi(y, 0, 64), y1 = clampi(y + h, 0, 64);
+    for (int j = y0; j < y1; j = (j | 7) + 1) {                      // one display page at a time
+        const uint8_t b = 0xFFu << (j & 7) & (y1 > (j | 7) ? 0xFFu : 0xFFu >> (8 - (y1 & 7)));
+        for (uint8_t *p = &fb[j >> 3][x0], *e = &fb[j >> 3][0] + x1; p < e; p++)
+            if (m == SET) *p |= b; else if (m == CLR) *p &= ~b; else *p ^= b;
+    }
 }
 
 void gfx_dots(int y, uint8_t step) { for (int x = 0; x < 128; x += step) gfx_px(x, y, SET); }

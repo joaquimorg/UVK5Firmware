@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "keys.h"
 #include "hal.h"
+#include "link.h"
 
 static uint8_t  q[16][2], head, tail;
 static uint8_t  raw_prev = K_NONE, down = K_NONE, remote = K_NONE;
@@ -52,6 +53,10 @@ bool keys_remote(uint8_t k, uint8_t f)
 
 void keys_poll(void)
 {
+    if ((ptt_remote || remote != K_NONE) && link_quiet()) {        // the PC went away with a key down
+        ptt_remote = false;
+        if (remote != K_NONE) keys_remote(remote, 0);
+    }
     const bool p = hal_ptt();
     if (p == ptt) ptt_n = 0; else if (++ptt_n >= 3) { ptt = p; ptt_n = 0; }
 

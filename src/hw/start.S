@@ -20,6 +20,7 @@
 	.global Stack
 	.global HandlerReset
 	.global Main
+	.global hal_panic
 
 	.global OVERLAY_Install
 	.global BOARD_FLASH_Init
@@ -130,115 +131,117 @@ GPIOC:
 	.section .text
 
 HandlerNMI:
-	b	.
+	b	HandlerHardFault
 
 HandlerHardFault:
-	b	.
+	ldr	r0, =0x20003FF0		@ the stack itself may be what went wrong
+	mov	sp, r0
+	bl	hal_panic
 
 HandlerSVCall:
-	b	.
+	b	HandlerHardFault
 
 HandlerPendSV:
-	b	.
+	b	HandlerHardFault
 
 SystickHandler:
 	bx	lr
 
 HandlerWWDT:
-	b	.
+	b	HandlerHardFault
 
 HandlerIWDT:
-	b	.
+	b	HandlerHardFault
 
 HandlerRTC:
-	b	.
+	b	HandlerHardFault
 
 HandlerDMA:
-	b	.
+	b	HandlerHardFault
 
 HandlerSARADC:
-	b	.
+	b	HandlerHardFault
 
 HandlerTIMER_BASE0:
-	b	.
+	b	HandlerHardFault
 
 HandlerTIMER_BASE1:
-	b	.
+	b	HandlerHardFault
 
 HandlerTIMER_PLUS0:
-	b	.
+	b	HandlerHardFault
 
 HandlerTIMER_PLUS1:
-	b	.
+	b	HandlerHardFault
 
 HandlerPWM_BASE0:
-	b	.
+	b	HandlerHardFault
 
 HandlerPWM_BASE1:
-	b	.
+	b	HandlerHardFault
 
 HandlerPWM_PLUS0:
-	b	.
+	b	HandlerHardFault
 
 HandlerPWM_PLUS1:
-	b	.
+	b	HandlerHardFault
 
 HandlerUART0:
-	b	.
+	b	HandlerHardFault
 
 HandlerUART1:
-	b	.
+	b	HandlerHardFault
 
 HandlerUART2:
-	b	.
+	b	HandlerHardFault
 
 HandlerSPI0:
-	b	.
+	b	HandlerHardFault
 
 HandlerSPI1:
-	b	.
+	b	HandlerHardFault
 
 HandlerIIC0:
-	b	.
+	b	HandlerHardFault
 
 HandlerIIC1:
-	b	.
+	b	HandlerHardFault
 
 HandlerCMP:
-	b	.
+	b	HandlerHardFault
 
 HandlerTIMER_BASE2:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOA5:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOA6:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOA7:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOB0:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOB1:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOC0:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOC1:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOA:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOB:
-	b	.
+	b	HandlerHardFault
 
 HandlerGPIOC:
-	b	.
+	b	HandlerHardFault
 
 HandlerReset:
 	ldr	r0, =0x20003FF0
@@ -249,5 +252,5 @@ HandlerReset:
 	bl	BOARD_FLASH_Init
 #endif
 	bl	Main
-	b 	.
+	b	HandlerHardFault
 

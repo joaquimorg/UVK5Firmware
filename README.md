@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Status: 0.21, early release.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Version 1.0.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -88,7 +88,8 @@ Text messages over the air, compatible with the UV-KX V1.0 messenger. Between ra
 checksummed, and the receipt says how strongly the other side heard you. While typing, the letters of the key appear
 with the chosen one solid.
 
-MENU sends, Down brings ready-made texts, `*` switches to numbers, F erases, and holding MENU asks who is there. A
+MENU sends, Down brings ready-made texts, `*` switches to numbers, F erases, and holding MENU asks who is there: every
+station that hears it answers in its own turn, and the answers are listed for ten seconds. A
 message is answered on the VFO it came in, so dual watch works too. With *Power save* on *max* some messages from a V1.0
 may be missed, because it gives little warning before them.
 
@@ -115,7 +116,7 @@ sweeping, so it never costs you a word. *Beep volume* sets the level of every be
 ## Dual watch
 
 *Dual watch* listens to both VFOs in turns and stays for a few seconds where it heard somebody. PTT transmits on the
-selected VFO, whichever you heard. With *Dual reply* on, PTT within five seconds of a call answers it on the VFO it came
+selected VFO, whichever you heard. A carrier with another tone does not hold it. With *Dual reply* on, PTT within five seconds of a call answers it on the VFO it came
 from, which becomes the selected one. While that is so, the top line says REPLY A or REPLY B.
 
 ## VOX
@@ -132,6 +133,10 @@ starts again only after a silence. While VOX is on the radio does not go into po
 
 - Transmits only inside the chosen *TX bands*: RX only, HAM (144-146 and 430-440 MHz, the default), HAM+PMR or PMR.
   Never above the 500 mW setting on PMR446. You are responsible for your licence and local rules.
+- The last ten seconds before *TX limit* are counted down on the screen, and the light blinks.
+- If the firmware ever crashes, or hangs for five seconds, it switches the transmitter off and restarts.
+- A battery at 5 % is announced on the screen, with a sound if *Alert sound* is on.
+- Saving a frequency always takes a free channel, whose number is shown. It never replaces one.
 - Message receipts are sent automatically inside those bands. Turn them off with *Msg receipts*.
 - Calibration data (0x1E00 and up) is never written, not even from a PC, without an explicit unlock command.
 - Its own settings live only in 0x1C00-0x1CFF. Channels and names keep the usual format, and another firmware finds its

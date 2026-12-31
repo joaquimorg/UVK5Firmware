@@ -19,6 +19,7 @@ void     hal_delay_ms(uint32_t ms);
 void     hal_delay_us(uint32_t us);
 void     hal_idle(void);               // sleep until something may have happened
 void     hal_reset(void);
+void     hal_crash(void);              // tests the recovery from a fault
 
 uint16_t bk_read(uint8_t reg);
 void     bk_write(uint8_t reg, uint16_t val);

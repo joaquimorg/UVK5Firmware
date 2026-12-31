@@ -25,7 +25,26 @@
 #include "systick.h"
 
 static volatile uint32_t ticks;
-void SystickHandler(void) { ticks++; }
+static volatile uint16_t stuck;
+static void alive(void) { stuck = 0; }
+
+// A crash must never leave the transmitter on: the BK4819 keeps doing what it was last told
+// while the processor restarts. Reached from every unexpected exception (start.S, which
+// restores the stack first) and from the tick when the main loop has not run for 5 s.
+__attribute__((noreturn, used)) void hal_panic(void)
+{
+    __disable_irq();
+    PORTCON_PORTC_IE &= ~PORTCON_PORTC_IE_C2_MASK;       // it may have happened in the middle of a read
+    GPIOC->DIR |= GPIO_DIR_2_BITS_OUTPUT;
+    bk_write(0x36, 0);
+    bk_write(0x30, 0);
+    bk_write(0x33, 0x9000);
+    GPIO_ClearBit(&GPIOC->DATA, GPIOC_PIN_AUDIO_PATH);
+    while (hal_ptt()) {}                       // PTT during a reset would start the boot loader
+    NVIC_SystemReset();
+}
+void SystickHandler(void) { ticks++; if (++stuck > 500) hal_panic(); }
+void hal_crash(void) { __asm volatile("udf #0"); }
 uint32_t hal_ms(void) { return ticks * 10; }
 
 // --- UART: DMA ring for reception, software ring for transmission ----------------
@@ -95,9 +114,9 @@ void hal_delay_us(uint32_t us)
     for (; us > 300; us -= 300) { uart_pump(); SYSTICK_DelayUs(300); }   // keeps the mirror flowing during sweeps
     SYSTICK_DelayUs(us);
 }
-void hal_delay_ms(uint32_t ms) { while (ms--) { uart_pump(); SYSTICK_DelayUs(1000); } }
-void hal_idle(void) { if (tx_r != tx_w) uart_pump(); else __WFI(); }
-void hal_reset(void) { NVIC_SystemReset(); }
+void hal_delay_ms(uint32_t ms) { alive(); while (ms--) { uart_pump(); SYSTICK_DelayUs(1000); } }
+void hal_idle(void) { alive(); if (tx_r != tx_w) uart_pump(); else __WFI(); }
+void hal_reset(void) { hal_panic(); }       // the transmitter off first, and never into the boot loader
 
 // --- display ---------------------------------------------------------------------------
 
@@ -157,7 +176,14 @@ void hal_ee_write8(uint16_t a, const void *b) { EEPROM_WriteBuffer(a, b); }
 uint8_t hal_key(void) { return KEYBOARD_Poll(); }
 bool hal_ptt(void) { return !GPIO_CheckBit(&GPIOC->DATA, GPIOC_PIN_PTT); }
 void hal_battery(uint16_t *v, uint16_t *i) { BOARD_ADC_GetBatteryInfo(v, i); }
-void hal_speaker(bool on) { if (on) GPIO_SetBit(&GPIOC->DATA, GPIOC_PIN_AUDIO_PATH); else GPIO_ClearBit(&GPIOC->DATA, GPIOC_PIN_AUDIO_PATH); }
+
+// Both receivers share one amplifier: it is on while either of them has something to say.
+static bool fm_on, fm_muted, bk_audio;
+static void amplifier(void)
+{
+    if (bk_audio || (fm_on && !fm_muted)) GPIO_SetBit(&GPIOC->DATA, GPIOC_PIN_AUDIO_PATH); else GPIO_ClearBit(&GPIOC->DATA, GPIOC_PIN_AUDIO_PATH);
+}
+void hal_speaker(bool on) { bk_audio = on; amplifier(); }
 void hal_torch(bool on) { if (on) GPIO_SetBit(&GPIOC->DATA, GPIOC_PIN_FLASHLIGHT); else GPIO_ClearBit(&GPIOC->DATA, GPIOC_PIN_FLASHLIGHT); }
 
 static void light_init(void)
@@ -176,21 +202,15 @@ void hal_backlight(uint8_t l)
 
 // --- broadcast receiver --------------------------------------------------------------------
 
-static bool fm_on, fm_muted;
-static void fm_apply(void)
-{
-    if (!fm_on) return;
-    BK1080_Mute(fm_muted);
-    if (!fm_muted) hal_speaker(true);
-}
+static void fm_apply(void) { if (fm_on) BK1080_Mute(fm_muted); amplifier(); }
 void hal_fm(uint16_t f)
 {
-    if (!f) { if (fm_on) { hal_speaker(false); BK1080_Init0(); } fm_on = false; return; }
+    if (!f) { const bool was = fm_on; fm_on = false; amplifier(); if (was) BK1080_Init0(); return; }
     if (!fm_on) BK1080_Init(f, 0); else BK1080_SetFrequency(f, 0);
     fm_on = true;
     fm_apply();
 }
-void hal_fm_mute(bool on) { if (fm_muted != on) { fm_muted = on; } fm_apply(); }
+void hal_fm_mute(bool on) { if (fm_muted != on) { fm_muted = on; fm_apply(); } }
 bool hal_fm_locked(void)
 {
     const uint16_t s = BK1080_ReadRegister(BK1080_REG_07), r = BK1080_ReadRegister(BK1080_REG_10);
@@ -278,6 +298,6 @@ void Main(void)
     app_init();
     for (;;) {
         app_step();
-        if (radio_owned) uart_pump(); else hal_idle();       // sweeps run flat out
+        if (radio_owned) { alive(); uart_pump(); } else hal_idle();       // sweeps run flat out
     }
 }

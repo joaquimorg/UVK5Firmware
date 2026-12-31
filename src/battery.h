@@ -8,6 +8,7 @@ void     battery_init(void);
 void     battery_tick(void);       // every 500 ms
 uint16_t battery_mv(void);
 uint8_t  battery_percent(void);
+bool     battery_low(void);
 bool     battery_critical(void);
 bool     battery_charging(void);
 #endif

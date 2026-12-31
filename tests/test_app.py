@@ -289,6 +289,83 @@ def test_deleting_a_channel_takes_two_presses():
     L = run(go + "shot ask\nwait 4000\ntap MENU\nwait 100\nstate\n"); assert last(L)["ch"] == 0 and last(L)["foreign"] == 0          # too slow: asks again
     L = run(go + "tap EXIT\ntap MENU\ntap EXIT\nwait 3000\nstate\n"); assert last(L)["ch"] == 0 and last(L)["foreign"] == 0
     assert last(run(go + "tap MENU\nwait 100\nstate\n"))["ch"] == 255
+def test_other_tone_does_not_hold_dual_watch():
+    go = "tap EXIT\n" + typ("2") + "tap MENU\nwait 200\ntap EXIT\nlong 2\nwait 3000\n"       # REPEATER needs 88.5 Hz
+    s = states(run(go + "sig 145.6 -70\nwait 4000\nstate\nsig 145.5 -70\n" + "wait 10\nstate\n" * 80))
+    assert s[0]["spk"] == "0"; t = next(i for i, x in enumerate(s) if x["spk"] == "1"); assert t < 70 and s[t]["reg"] == "14550000", t
+    s = states(run(go + "sig 145.6 -70\nwait 4000\nnosig\nsig 145.6 -70 885\nwait 700\nstate\n")); assert s[0]["spk"] == "1" and s[0]["reg"] == "14560000"
+def test_other_tone_does_not_stop_power_save():
+    go = "tap UP\nsig 145.6 -70\nwait 14000\nstate\nwait 20000\nstate\n"
+    s = states(run(go + "nosig\nsig 145.6 -70 885\nwait 700\nstate\n")); assert int(s[1]["sleeps"]) - int(s[0]["sleeps"]) > 20 and s[2]["spk"] == "1", s
+def test_radar_uses_the_filter_of_each_band():
+    e = bytearray(EE)
+    for i in (0, 1, 4): e[i*16:i*16+16] = b"\xff" * 16; e[0xD60+i] = 0xff
+    p = os.path.join(TMP, "uhf.bin"); open(p, "wb").write(e)
+    for f in ("145500", "433500"): assert last(run(typ(f) + "tap MENU\nwait 300\ntap *\nwait 3000\nstate\n", p))["badpath"] == 0
+def test_fm_plays_on_with_dual_watch_and_yields_to_a_call():
+    s = states(run("long 2\nwait 3000\nlong 0\nwait 500\ntap EXIT\nwait 100\nstate\nwait 5000\nstate\nsig 145.5 -80\nwait 500\nstate\nnosig\nwait 5000\nstate\n"))
+    assert s[0]["fm"] != "0" and s[1]["spk"] == "1" and s[1]["cuts"] == s[0]["cuts"] and s[2]["rs"] == "1" and s[3]["spk"] == "1", s
+def test_forgotten_mirror_does_not_stop_power_save():
+    s = states(run("uart %s\nuart %s\nwait 50000\nstate\nwait 30000\nstate\n" % (HELLO, pkt(0x0A03, b"")))); assert s[0]["sleeps"] == "0" and int(s[1]["sleeps"]) > 50, s
+def test_saving_a_frequency_never_replaces_a_channel():
+    out = os.path.join(TMP, "sv.bin"); go = typ("145600") + "tap MENU\nwait 200\n"
+    L = run(go + typ("7283") + "tap DOWN\ntap MENU\nshot save_as\ntap MENU\nwait 3000\nstate\nsave %s\n" % sim.wslpath(out)); b = open(out, "rb").read()
+    assert last(L)["ch"] == 5 and b[16:32] == EE[16:32] and b[0xF60:0xF70] == EE[0xF60:0xF70] and struct.unpack_from("<I", b, 80)[0] == 14560000
+    L = run(go + typ("7362") + "tap MENU\ntap MENU\nwait 3000\nstate\n"); assert last(L)["foreign"] == 0 and last(L)["ch"] == 255
+def test_low_battery_is_announced_but_not_after_transmitting():
+    on = typ("25378") + "tap DOWN\ntap MENU\ntap DOWN\ntap MENU\n" + "tap EXIT\n" * 6
+    run0 = lambda s: run(on + s); tones = lambda L: len([l for l in L if l.startswith("TONE")])
+    assert tones(run0("wait 20000\n")) == 0
+    L = run0("bat 1700\nwait 20000\nshot battery_low\nwait 100000\n"); assert tones(L) == 2, tones(L)
+    assert tones(run0("bat 1700\nwait 700000\n")) == 6
+    assert tones(run0("ptt 1\nbat 1650\nwait 20000\nbat 1990\nptt 0\nwait 20000\n")) == 0
+def test_time_limit_counts_down():
+    img = lambda L: [l.split()[2] for l in L if l.startswith("SHOT")]
+    L = run("ptt 1\nwait 105000\nshot early\nwait 8000\nstate\nshot limit_near\nwait 1000\nshot limit_next\nwait 10000\nstate\nshot limit_over\n"); s = states(L)
+    assert s[0]["rs"] != s[1]["rs"] and s[1]["pa"] == "0" and len(set(img(L))) == 4
+def test_ping_collects_every_answer():
+    answer = lambda who, sq: frame(b"\x1b\x1b\x1bRCVD" + bytes([sq, 90]), who, seq=sq).hex()
+    out = os.path.join(TMP, "pg.bin"); go = "long 9\nlong MENU\nwait 300\n"; sq = bytes.fromhex(fsk(run(go))[0])[49]
+    run(go + "".join("fsk %s\nwait 900\n" % answer(w, sq) for w in (b"ONE", b"TWO", b"ONE", b"THREE")) + "wait 9000\nshot ping_all\nsave %s\n" % sim.wslpath(out))
+    b = open(out, "rb").read(); assert [b[0x1C60+i*40:0x1C68+i*40].rstrip(b"\0") for i in range(3)] == [b"THREE", b"TWO", b"ONE"], b[0x1C60:0x1D00]
+def test_ping_answers_spread_out_and_wait_for_each_other():
+    ping = frame(b"\x1b\x1b\x1bPING", b"X1").hex(); when = set()
+    for i in range(12):
+        L = run("wait %d\nfsk %s\n" % (3000 + 130 * i, ping) + "wait 50\nstate\n" * 60); k = [j for j, l in enumerate(L) if l.startswith("FSK")]; assert len(k) == 1
+        when.add(sum(l.startswith("STATE") for l in L[:k[0]]))
+    assert len(when) >= 5, when
+    L = run("fsk %s\nsig 145.5 -70\nwait 3000\nstate\nnosig\nwait 3500\nstate\n" % ping); a = [j for j, l in enumerate(L) if l.startswith(("STATE", "FSK"))]
+    assert [L[j][:3] for j in a] == ["STA", "FSK", "STA"], [L[j][:3] for j in a]
+ALERT = typ("25378") + "tap DOWN\ntap MENU\ntap DOWN\ntap MENU\n" + "tap EXIT\n" * 6
+B_TONE = "tap EXIT\n" + typ("2") + "tap MENU\nwait 200\ntap EXIT\nlong 2\nwait 3000\n"          # B on 145.600 with a tone, A selected
+def test_sweeps_keep_running():
+    for go in ("tap *\n", "long *\n", "long 4\n"): s = last(run(go + "wait 20000\nstate\nsig 145.5 -60\nwait 9000\nstate\n")); assert s["scr"] in (2, 3, 6), s
+def test_receipt_goes_back_where_the_message_came_from_even_with_the_alert_sound():
+    L = run(ALERT + B_TONE + "air 145.6 800 %s\nwait 3000\n" % frame(b"HI", b"X1").hex()); assert any(l.startswith("TONE") for l in L)
+    assert [l.split("@")[1] for l in L if l.startswith("FSK")] == ["14560000"]
+def test_no_late_or_misplaced_answers():
+    ping = frame(b"\x1b\x1b\x1bPING", b"X1").hex(); msg = frame(b"HI", b"X1").hex()
+    for f in (ping, msg): assert fsk(run("fsk %s\ntap *\nwait 30000\ntap EXIT\nwait 5000\n" % f)) == []
+    assert fsk(run("fsk %s\ntap UP\nwait 12000\n" % ping)) == []
+def test_ping_on_the_other_vfo_waits_for_that_vfo():
+    ping = frame(b"\x1b\x1b\x1bPING", b"X1").hex()
+    go = B_TONE + "air 145.6 800 %s\n" % ping; L = run(go + "sig 145.6 -70\nwait 3500\nstate\nnosig\nwait 3500\nstate\n")
+    assert [l[:3] for l in L if l.startswith(("STATE", "FSK"))] == ["STA", "FSK", "STA"] and [l.split("@")[1] for l in L if l.startswith("FSK")] == ["14560000"]
+    s = states(run(go + "wait 6000\nstate\nsig 145.5 -70\nwait 300\nstate\n")); assert s[1]["spk"] == "1", s
+def test_an_answer_that_is_not_sent_does_not_leave_the_receiver_behind():
+    ping = frame(b"\x1b\x1b\x1bPING", b"X1").hex()
+    s = last(run(typ("160000") + "tap MENU\nwait 500\nfsk %s\ntap EXIT\nwait 10000\nsig 433.5 -60\nwait 800\nstate\n" % ping)); assert s["cur"] == 1 and s["reg"] == 43350000 and s["spk"] == 1, s
+    s = last(run(B_TONE + "air 145.6 800 %s\nsig 145.6 -70\nwait 1000\nlong 2\nwait 9000\nsig 145.5 -60\nwait 800\nstate\n" % ping)); assert s["cur"] == 0 and s["reg"] == 14550000 and s["spk"] == 1, s
+def test_keys_are_released_when_the_pc_goes_away():
+    k = lambda key: "uart %s\nuart %s\n" % (HELLO, pkt(0x0B01, bytes([key, 1])))
+    s = states(run(k(16) + "wait 1000\nstate\nwait 6000\nstate\nptt 1\nwait 200\nstate\nptt 0\n")); assert [x["rs"] for x in s] == ["2", "0", "2"], s
+    s = states(run(k(11) + "wait 7000\nstate\nwait 3000\nstate\ntap UP\nwait 100\nstate\n")); assert s[0]["reg"] == s[1]["reg"] != s[2]["reg"], s
+def test_message_on_the_other_vfo_does_not_open_this_one():
+    L = run("long 2\nwait 3000\nair 433.5 800 %s\nwait 100\nstate\nwait 3000\nstate\n" % frame(b"HI", b"X1").hex()); assert last(L)["unread"] == 1 and states(L)[0]["spk"] == "0" and last(L)["diary"] <= 1, states(L)
+def test_pc_restore_wins_over_unsaved_settings():
+    out = os.path.join(TMP, "rs.bin"); w = pkt(0x051D, struct.pack("<HBBI", 0x1C00, 8, 0, 1) + b"\xff" * 8)
+    run("uart %s\ntap UP\nuart %s\nwait 800\nsave %s\n" % (HELLO, w, sim.wslpath(out))); assert open(out, "rb").read()[0x1C00:0x1C08] == b"\xff" * 8
+    L = run("uart %s\ntap UP\nuart %s\nwait 2500\nsave %s\n" % (HELLO, w, sim.wslpath(out))); assert open(out, "rb").read()[0x1C00:0x1C08] == b"\xff" * 8
 def test_random_keys_never_break_anything():
     keys = [str(i) for i in range(10)] + ["MENU", "UP", "DOWN", "EXIT", "*", "F", "SIDE1", "SIDE2"]
     for seed in range(6):

@@ -19,7 +19,9 @@ static bool     crypt = true, mirror, reload;
 static uint32_t session, last_at, write_at;
 static union { uint32_t align; uint8_t b[160]; } out;
 
-bool link_active(void)  { return mirror || (last_at && hal_ms() - last_at < 6000); }
+// A mirror nobody talks to any more keeps running, but no longer keeps the radio from saving power.
+bool link_active(void)  { return last_at && hal_ms() - last_at < (mirror ? 60000u : 6000u); }
+bool link_quiet(void)   { return !last_at || hal_ms() - last_at > 5000; }
 bool link_writing(void) { return write_at && hal_ms() - write_at < 3000; }
 
 static uint16_t u16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -116,6 +118,9 @@ static void handle(const uint8_t *c, uint16_t len)
         }
         case 0x0B11:                                 // UVKx-FW: a tone on the speaker {hz, ms, settle ms, gain}
             ack(id, len >= 11 && u16(c + 6) <= 2000 && u16(c + 8) <= 500 && radio_try_tone(u16(c + 4), u16(c + 6), u16(c + 8), c[10]));
+            break;
+        case 0x0B12:                                 // UVKx-FW: crash on purpose, to see that the radio recovers
+            if (len >= 8 && u32(c + 4) == 0x21475542) hal_crash();   // "BUG!"
             break;
         case 0x0B10:                                 // UVKx-FW: calibration writes on/off
             store_unlocked = len >= 8 && u32(c + 4) == 0x4C414321;   // "!CAL"

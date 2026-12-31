@@ -32,6 +32,8 @@ static int      air_n;
 static uint8_t  air[64];
 static double   air_mhz;                 // 0: delivered no matter what the receiver does
 static uint64_t armed_at;
+static int      bat = 1990, fm_cuts, path_bad;       // battery reading, FM interruptions, sweeps through the wrong filter
+static bool     fm_quiet;
 static double   nz_lo, nz_hi, nz_db;
 
 typedef struct { double mhz, dbm; int ctcss; uint64_t at; } sig_t;
@@ -39,10 +41,15 @@ static sig_t sig[16]; static int sig_n;
 
 void hal_init(void) {}
 uint32_t hal_ms(void) { return now_us / 10000 * 10; }
-void hal_delay_ms(uint32_t ms) { now_us += ms * 1000ull; }
+// Same rule as on the radio: 5 s without a sign of life from the main loop restarts it.
+static uint64_t alive_at;
+static void alive(void) { alive_at = now_us; }
+static void watchdog(void) { if (now_us - alive_at > 5000000) { printf("WATCHDOG\n"); fflush(stdout); exit(3); } }
+void hal_delay_ms(uint32_t ms) { alive(); now_us += ms * 1000ull; }
 void hal_delay_us(uint32_t us) { now_us += us; }
-void hal_idle(void) { now_us = (now_us / 10000 + 1) * 10000; }
+void hal_idle(void) { alive(); now_us = (now_us / 10000 + 1) * 10000; }
 void hal_reset(void) { printf("RESET\n"); }
+void hal_crash(void) { printf("CRASH\n"); }
 
 static const int corr[7] = {-15, -25, -20, -4, -7, -6, -1};
 static double level(int *ct)
@@ -82,6 +89,7 @@ static void air_step(void)
 uint16_t bk_read(uint8_t r)
 {
     now_us += 60;
+    watchdog();
     air_step();
     int s;
     switch (r) {
@@ -112,6 +120,7 @@ void bk_write(uint8_t r, uint16_t v)
     now_us += 60;
     reg[r & 127] = v;
     if (r == 0x30 || r == 0x38) tuned_at = now_us;
+    if (r == 0x30 && v == 0xBFF1 && radio_owned && !(reg[0x33] & (freq < 28000000 ? 0x04 : 0x08))) path_bad++;
     if (r == 0x59 && v & 0x1000) armed_at = now_us;
     if (r == 0x38) freq = (freq & 0xFFFF0000u) | v;
     if (r == 0x39) freq = (freq & 0xFFFF) | (uint32_t)v << 16;
@@ -143,18 +152,20 @@ void hal_ee_write8(uint16_t a, const void *b)
 void hal_lcd(const uint8_t f[8][128]) { (void)f; now_us += 3000; lcd_frames++; }
 uint8_t hal_key(void) { return key; }
 bool hal_ptt(void) { return ptt; }
-void hal_battery(uint16_t *v, uint16_t *i) { *v = 1990; *i = 0; }
+void hal_battery(uint16_t *v, uint16_t *i) { *v = bat; *i = 0; }
 void hal_backlight(uint8_t l) { light = l; }
-void hal_speaker(bool on) { spk = on; }
+static bool     bk_audio;
+static void amplifier(void) { const bool on = bk_audio || (fmf && !fm_quiet); if (fmf && spk && !on) fm_cuts++; spk = on; }
+void hal_speaker(bool on) { bk_audio = on; amplifier(); }
 void hal_torch(bool on) { torch = on; }
-void hal_fm(uint16_t f) { fmf = f; }
-void hal_fm_mute(bool on) { (void)on; }
+void hal_fm(uint16_t f) { fmf = f; amplifier(); }
+void hal_fm_mute(bool on) { fm_quiet = on; amplifier(); }
 bool hal_fm_locked(void) { return fmf == 957 || fmf == 1034; }
 int hal_uart_get(void) { return ub_r < ub_w ? ub[ub_r++] : -1; }
 uint32_t hal_uart_space(void) { return 1500; }
 void hal_uart_put(const void *b, uint32_t n) { printf("UART "); for (uint32_t i = 0; i < n; i++) printf("%02x", ((const uint8_t *)b)[i]); printf("\n"); }
 
-static void run(uint32_t ms) { const uint64_t e = now_us + ms * 1000ull; while (now_us < e) { app_step(); hal_idle(); } }
+static void run(uint32_t ms) { const uint64_t e = now_us + ms * 1000ull; while (now_us < e) { app_step(); if (radio_owned) { alive(); now_us += 100; } else hal_idle(); } }
 
 static int key_of(const char *s)
 {
@@ -182,6 +193,7 @@ int main(int argc, char **argv)
         else if (sscanf(line, "sig %lf %lf %d", &x, &y, &c) >= 2) sig[sig_n++] = (sig_t){x, y, c, now_us};
         else if (sscanf(line, "noise %lf %lf %lf", &nz_lo, &nz_hi, &nz_db) == 3) {}
         else if (sscanf(line, "voice %d", &c) == 1) { voice = c; run(20); }
+        else if (sscanf(line, "bat %d", &c) == 1) bat = c;
         else if (!strcmp(line, "nosig")) sig_n = 0;
         else if (sscanf(line, "fsk %1000s", b) == 1) {
             memset(air, 0, sizeof(air)); unhex(b, air); air_n = 0; air_mhz = 0; air_at = now_us; run(420);
@@ -203,9 +215,9 @@ int main(int argc, char **argv)
             printf("\n");
         }
         else if (!strcmp(line, "state")) {
-            printf("STATE rs=%d scr=%d cur=%d rx=%u tx=%u ch=%d mod=%d bw=%d pwr=%d lvl=%d spk=%d light=%d fm=%d reg=%u unread=%d sleeps=%u writes=%d foreign=%d illegal=%d pa=%d diary=%d\n",
+            printf("STATE rs=%d scr=%d cur=%d rx=%u tx=%u ch=%d mod=%d bw=%d pwr=%d lvl=%d spk=%d light=%d fm=%d reg=%u unread=%d sleeps=%u writes=%d foreign=%d illegal=%d pa=%d diary=%d cuts=%d badpath=%d\n",
                 radio_state, ui_screen_id(), cfg.cur, radio_rx_freq(&vfo[cfg.cur]), radio_tx_freq(&vfo[cfg.cur]), vfo[cfg.cur].ch, vfo[cfg.cur].mod,
-                vfo[cfg.cur].bw, vfo[cfg.cur].pwr, radio_level, spk, light, fmf, freq, msg_unread, radio_sleeps, ee_writes, ee_foreign, tx_illegal, reg[0x36] >> 8, diary_n);
+                vfo[cfg.cur].bw, vfo[cfg.cur].pwr, radio_level, spk, light, fmf, freq, msg_unread, radio_sleeps, ee_writes, ee_foreign, tx_illegal, reg[0x36] >> 8, diary_n, fm_cuts, path_bad);
         }
         else if (line[0] && line[0] != '#') { fprintf(stderr, "bad command: %s\n", line); return 2; }
         fflush(stdout);

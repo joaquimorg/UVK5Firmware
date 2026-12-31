@@ -42,7 +42,7 @@ SCENES = {
     "menu": "tap MENU\nshot menu\ntap *\ntap *\nshot menu-channel\n" + "tap DOWN\n" * 4 + "tap MENU\n" + "tap 8\n" * 3 + "shot choose-tone\n",
     "roger": "".join("tap %s\n" % k for k in "76437") + "tap MENU\n" + "tap DOWN\n" * 6 + "shot choose-roger\n",
     "find": "tap 1\ntap 4\ntap 5\ntap 5\nshot find-frequency\ntap EXIT\ntap EXIT\ntap EXIT\ntap EXIT\ntap 7\ntap 3\nshot find-name\n",
-    "radar": "tap *\nwait 1500\nsig 433.5 -96\nsig 446.05625 -90\nwait 2500\ntap EXIT\ntap *\nnosig\nsig 145.7125 -78\nwait 2500\nshot radar\n",
+    "radar": "tap *\nwait 1500\nwait 1500\nsig 446.05625 -88\nwait 1500\nshot radar\n",
     "spectrum": "sig 145.3 -72\nsig 145.4875 -95\nsig 145.6 -83\nsig 145.7125 -100\nsig 145.95 -90\nlong 5\nwait 4000\nnosig\nsig 145.3 -72\nsig 145.6 -83\nwait 5000\nshot spectrum\n",
     "heard": "sig 145.525 -98\ntap *\nwait 4500\nnosig\nwait 9000\nsig 433.5 -80\nwait 9000\nnosig\nwait 31000\nsig 446.08125 -70\nwait 6500\nnosig\nwait 4000\ntap EXIT\nlong 1\nshot heard\n",
     "messages": "sig 145.5 -79\nfsk %s\nnosig\nwait 3000\nlong 9\ntap DOWN\ntap DOWN\ntap MENU\nwait 400\nsig 145.5 -79\nfsk %s\nnosig\nwait 1200\nshot messages\ntap 7\ntap 7\ntap 7\nshot messages-keys\n"
