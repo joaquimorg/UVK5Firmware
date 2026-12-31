@@ -22,9 +22,9 @@ static uint32_t qfreq;
 
 static const struct { const char *name; const screen_t *s; } apps[] = {
     {"Channel radar", &scr_radar}, {"Spectrum", &scr_spectrum}, {"Messages", &scr_msg}, {"Heard log", &scr_diary},
-    {"Find frequency", &scr_find}, {"FM radio", &scr_fm}, {"About", &scr_about},
+    {"Find frequency", &scr_find}, {"FM radio", &scr_fm}, {"APRS", &scr_aprs}, {"About", &scr_about},
 };
-static const char *const acts[] = {"Save channel", "Rename channel", "Delete channel", "My callsign", "Swap A and B"};
+static const char *const acts[] = {"Save channel", "Rename channel", "Delete channel", "My callsign", "My locator", "Swap A and B"};
 
 static char t9(char c)
 {
@@ -142,6 +142,7 @@ static void choose(void)
                 if (v->ch == CH_NONE) { ui_toast("Not a channel"); break; }
                 ch_erase(v->ch); v->ch = CH_NONE; v->name[0] = 0; store_dirty(); ui_toast("Channel deleted");
             } else if (h.id == 3) edit_open("MY CALLSIGN", cfg.call, 7, call_done);
+            else if (h.id == 4) aprs_locator();
             else { const vfo_t t = vfo[0]; vfo[0] = vfo[1]; vfo[1] = t; radio_retune(); store_dirty(); }
             break;
     }

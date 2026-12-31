@@ -47,7 +47,7 @@ void ui_go(const screen_t *s)
 
 uint8_t ui_screen_id(void)
 {
-    static const screen_t *const all[] = {&scr_home, &scr_palette, &scr_spectrum, &scr_radar, &scr_msg, &scr_diary, &scr_find, &scr_fm, &scr_edit, &scr_about, &scr_pick};
+    static const screen_t *const all[] = {&scr_home, &scr_palette, &scr_spectrum, &scr_radar, &scr_msg, &scr_diary, &scr_find, &scr_fm, &scr_edit, &scr_about, &scr_pick, &scr_aprs};
     for (unsigned i = 0; i < N_OF(all); i++) if (all[i] == cur) return i;
     return 0;
 }

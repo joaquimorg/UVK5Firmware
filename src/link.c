@@ -43,6 +43,13 @@ static void reply(uint16_t id, uint16_t size)       // payload already at out.b 
 
 static void ack(uint16_t cmd, bool ok) { out.b[4] = cmd; out.b[5] = cmd >> 8; out.b[6] = ok; reply(0x0B81, 3); }
 
+void link_send(uint16_t id, const void *data, uint8_t n)
+{
+    if (!link_active() || n > sizeof(out.b) - 8u) return;
+    memcpy(out.b + 4, data, n);
+    reply(id, n);
+}
+
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
 static void handle(const uint8_t *c, uint16_t len)
@@ -119,6 +126,7 @@ static void handle(const uint8_t *c, uint16_t len)
         case 0x0B11:                                 // UVKx-FW: a tone on the speaker {hz, ms, settle ms, gain}
             ack(id, len >= 11 && u16(c + 6) <= 2000 && u16(c + 8) <= 500 && radio_try_tone(u16(c + 4), u16(c + 6), u16(c + 8), c[10]));
             break;
+        case 0x0620: ack(id, len >= 4 && aprs_try(c + 4, len - 4)); break;       // UVKx-FW: APRS receiver settings to try
         case 0x0B12:                                 // UVKx-FW: crash on purpose, to see that the radio recovers
             if (len >= 8 && u32(c + 4) == 0x21475542) hal_crash();   // "BUG!"
             break;

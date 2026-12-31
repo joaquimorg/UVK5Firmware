@@ -86,11 +86,34 @@ static void air_step(void)
         if (++air_n > words) { irq |= 1 << 13; fifo_n = fifo_r = 0; air_at = 0; }
     }
 }
+// A continuous bit stream on the air, for the APRS experiment: the modem hands over what follows its sync word.
+static uint8_t  line[2048]; static int line_n, line_i, line_k; static uint32_t line_sh; static bool line_sync; static uint8_t line_b; static uint64_t line_at;
+static int      line_lo;
+static uint8_t *lineb(void) { return line; }
+static void line_step(void)
+{
+    for (; line_i < line_n && now_us >= line_at + line_i * 833ull; line_i++) {
+        const int b = line[line_i >> 3] >> (7 - (line_i & 7)) & 1;
+        if (!(reg[0x59] & 0x1000) || !(reg[0x30] & 1) || (reg[0x47] >> 8 & 15) != 1) { line_sync = false; line_sh = 0; continue; }
+        if (!line_sync) {
+            line_sh = line_sh << 1 | b;
+            if (line_sh == ((uint32_t)reg[0x5A] << 16 | reg[0x5B])) { line_sync = true; line_k = 0; line_lo = -1; irq |= 2; fifo_n = fifo_r = 0; }
+            continue;
+        }
+        line_b = line_b << 1 | b;
+        if (++line_k & 7) continue;
+        if (line_lo < 0) { line_lo = line_b; continue; }
+        if (fifo_r) { memmove(fifo, fifo + fifo_r, fifo_n - fifo_r); fifo_n -= fifo_r; fifo_r = 0; }
+        if (fifo_n < 16) { fifo[fifo_n++] = line_lo; fifo[fifo_n++] = line_b; irq |= 1 << 12; }
+        line_lo = -1;
+    }
+}
 uint16_t bk_read(uint8_t r)
 {
     now_us += 60;
     watchdog();
     air_step();
+    line_step();
     int s;
     switch (r) {
         case 0x02: return irq_latched;
@@ -121,7 +144,7 @@ void bk_write(uint8_t r, uint16_t v)
     reg[r & 127] = v;
     if (r == 0x30 || r == 0x38) tuned_at = now_us;
     if (r == 0x30 && v == 0xBFF1 && radio_owned && !(reg[0x33] & (freq < 28000000 ? 0x04 : 0x08))) path_bad++;
-    if (r == 0x59 && v & 0x1000) armed_at = now_us;
+    if (r == 0x59 && v & 0x1000) { armed_at = now_us; line_sync = false; line_sh = 0; }
     if (r == 0x38) freq = (freq & 0xFFFF0000u) | v;
     if (r == 0x39) freq = (freq & 0xFFFF) | (uint32_t)v << 16;
     if (r == 0x07 && !(v >> 13)) ctc_word = v;
@@ -177,7 +200,7 @@ static int unhex(const char *s, uint8_t *o) { int n = 0; unsigned v; while (ssca
 
 int main(int argc, char **argv)
 {
-    char line[2048], a[32], b[1100];
+    char line[4200], a[32], b[4100];
     memset(ee, 0xFF, sizeof(ee));
     if (argc > 1) { FILE *f = fopen(argv[1], "rb"); if (!f || fread(ee, 1, 8192, f) != 8192) { fprintf(stderr, "eeprom?\n"); return 2; } fclose(f); }
     srand(7);
@@ -205,6 +228,7 @@ int main(int argc, char **argv)
             run(c + 400);
             sig_n = 0;
         }
+        else if (sscanf(line, "bits %4000s", b) == 1) { line_n = 8 * unhex(b, (uint8_t *)lineb()); line_i = 0; line_sync = false; line_at = now_us; run(line_n * 5 / 6 + 200); }
         else if (sscanf(line, "uart %1000s", b) == 1) { ub_r = 0; ub_w = unhex(b, ub); run(50); }
         else if (sscanf(line, "ee %x %d", (unsigned *)&c, &sig[15].ctcss) == 2) { printf("EE %04x ", c); for (int i = 0; i < sig[15].ctcss; i++) printf("%02x", ee[c + i]); printf("\n"); }
         else if (sscanf(line, "save %1000s", b) == 1) { FILE *f = fopen(b, "wb"); fwrite(ee, 1, 8192, f); fclose(f); }

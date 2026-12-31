@@ -16,7 +16,9 @@ typedef struct {
     void (*draw)(void);
 } screen_t;
 
-extern const screen_t scr_home, scr_palette, scr_spectrum, scr_radar, scr_msg, scr_diary, scr_find, scr_fm, scr_edit, scr_about, scr_pick;
+extern const screen_t scr_home, scr_palette, scr_spectrum, scr_radar, scr_msg, scr_diary, scr_find, scr_fm, scr_edit, scr_about, scr_pick, scr_aprs;
+void aprs_locator(void);
+bool aprs_try(const uint8_t *p, uint16_t n);
 
 void ui_init(void);
 void ui_tick(void);

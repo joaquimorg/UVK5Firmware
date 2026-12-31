@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Version 1.0.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Version 1.1.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -77,6 +77,24 @@ BK4819 settle long before its own squelch output does. This is also what keeps d
 | <img src="docs/screens/finder.png" width="260" alt="Find frequency"> | <img src="docs/screens/fm.png" width="260" alt="Broadcast FM"> |
 
 **Find frequency** reads the frequency and tone of a radio transmitting close by.
+
+## APRS
+
+| Stations | One of them |
+|:---:|:---:|
+| <img src="docs/screens/aprs.png" width="260" alt="Stations heard"> | <img src="docs/screens/aprs-station.png" width="260" alt="One station"> |
+
+The radio decodes APRS by itself, without a PC or extra hardware: MENU, *APRS*. It listens on 144.800 MHz and shows who
+is there, how far and in which direction, the last text, and whether it came through a repeater. It understands plain,
+compressed and Mic-E positions, objects, messages and status texts. It only receives, and only while this screen is open.
+
+Up/Down select a station, MENU opens it, F sets your own position as a Maidenhead locator (4 to 8 characters, such as
+IM58KR), hold F to clear the list. `*` changes between 144.800 MHz and the frequency of the VFO, and Side 1 turns the
+sound on. A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of
+those is still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
+
+> Tried on a single radio, and its sensitivity has not been measured. The antenna often picks up more noise indoors than
+> a distant station can overcome: the level shown while waiting should be near -115 dBm or lower.
 
 ## Messages
 
@@ -156,6 +174,7 @@ To go back, program your previous firmware the same way. Channels and settings a
 
     make                                             # build/uvkx-fw.bin and build/uvkx-fw.packed.bin
     python tests/test_app.py                         # the real application on a virtual radio
+    python tests/test_aprs.py                        # the APRS decoder and receiver
     python tests/test_flash.py                       # the programmer
     python tests/margin.py                           # how much warning a message needs, per mode
     python tools/screens.py                          # draws the pictures on this page

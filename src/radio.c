@@ -566,6 +566,14 @@ void radio_listen_gate(bool open)
     audio(&v, open);
 }
 
+// Silent for the listener but not for the modem: measured on a radio, the FSK receiver gets nothing
+// while the audio is muted inside the chip, so only the amplifier is switched off.
+void radio_listen_quiet(void)
+{
+    radio_listen_gate(false);
+    bk_af(AF_FM);
+}
+
 // Parked on the other VFO after a call, and allowed to transmit there.
 bool radio_answering(void)
 {

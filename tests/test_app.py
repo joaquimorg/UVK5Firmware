@@ -257,7 +257,7 @@ def test_link_upload_reloads_only_when_finished():
 
 # --- robustness -------------------------------------------------------------------------------------
 def test_save_and_rename_channel():
-    L = run(typ("14525") + "tap MENU\ntap MENU\n" + "tap DOWN\n"*7 + "shot find_actions\ntap MENU\n" + "tap 2\nwait 1000\ntap 3\nshot save\ntap MENU\nwait 3000\nstate\n")
+    L = run(typ("14525") + "tap MENU\ntap MENU\n" + "tap DOWN\n"*8 + "shot find_actions\ntap MENU\n" + "tap 2\nwait 1000\ntap 3\nshot save\ntap MENU\nwait 3000\nstate\n")
     s = last(L); assert s["ch"] == 5 and s["rx"] == 14525000, s
 def test_selection_bar_holds_the_whole_text():
     s = "tap MENU\n" + "".join("shot m%d\ntap DOWN\n" % i for i in range(45))
@@ -273,7 +273,7 @@ def test_cursor_stays_in_the_middle_of_long_lists():
                 fb = bytes.fromhex(l.split()[2]); ys = [y for y in range(9, 64) if fb[y // 8 * 128 + x] >> (y & 7) & 1 and fb[y // 8 * 128 + x + 1] >> (y & 7) & 1]
                 out.append((ys[0] - 9) // 11)
         return out
-    n = 7 + 5 + 33                                                          # apps, actions, settings
+    n = 8 + 6 + 33                                                          # apps, actions, settings
     down = rows("tap MENU\n" + "shot a\ntap DOWN\n" * n, n); assert down == [0, 1] + [2] * (n - 4) + [3, 4], down
     up = rows("tap MENU\ntap UP\n" + "shot a\ntap UP\n" * n, n); assert up == down[::-1], up
     assert rows("tap MENU\ntap *\nshot a\ntap DOWN\nshot b\ntap DOWN\nshot c\ntap DOWN\nshot d\ntap UP\nshot e\n", 5) == [0, 1, 2, 2, 2]      # a tab opens at its first entry
@@ -285,7 +285,7 @@ def test_menu_opens_where_it_was_left():
     n = "tap MENU\n" + "tap DOWN\n" * 13 + "wait 1000\n"
     a = img(n + "shot a\ntap MENU\ntap EXIT\ntap EXIT\ntap MENU\nwait 1000\nshot b\n"); assert a[0] == a[1]       # after opening a setting
 def test_deleting_a_channel_takes_two_presses():
-    go = "tap MENU\n" + "tap DOWN\n" * 9 + "tap MENU\n"
+    go = "tap MENU\n" + "tap DOWN\n" * 10 + "tap MENU\n"
     L = run(go + "shot ask\nwait 4000\ntap MENU\nwait 100\nstate\n"); assert last(L)["ch"] == 0 and last(L)["foreign"] == 0          # too slow: asks again
     L = run(go + "tap EXIT\ntap MENU\ntap EXIT\nwait 3000\nstate\n"); assert last(L)["ch"] == 0 and last(L)["foreign"] == 0
     assert last(run(go + "tap MENU\nwait 100\nstate\n"))["ch"] == 255

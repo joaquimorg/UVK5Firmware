@@ -51,6 +51,7 @@ int16_t  radio_measure(uint32_t f);          // tune, settle, dBm
 void     radio_sweep_bw(uint32_t step);
 void     radio_listen(const vfo_t *v);       // squelch bypassed
 void     radio_listen_gate(bool open);       // mute or unmute while listening
+void     radio_listen_quiet(void);               // speaker off, modem on
 bool     radio_carrier(void);                // is there a signal? ask every 10 ms or slower
 bool     radio_occupied(void);
 bool     radio_confirm(const vfo_t *v);      // tunes silently, up to 250 ms
