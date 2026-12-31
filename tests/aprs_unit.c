@@ -26,6 +26,11 @@ int main(void)
             static ax25_t x; ax25_reset(&x);
             for (char *p = l + 2; *p == '0' || *p == '1'; p++) ax25_bit(&x, *p == '1');
             if (ax25_repair(&x)) { for (int i = 0; i < x.n; i++) printf("%02x", x.buf[i]); puts(""); } else puts("-");
+        } else if (l[0] == 'T') {
+            static uint8_t f[AX25_BUILT]; char call[12]; l[strcspn(l, "\n")] = 0; sscanf(l + 2, "%11s", call);
+            ax25_tx_t t = {.f = f, .n = ax25_build(f, call, strchr(l + 2, ' ') + 1)};
+            for (int b; (b = ax25_next(&t)) >= 0;) putchar('0' + b);
+            puts("");
         } else if (l[0] == 'Z') {
             srand(atoi(l + 2));
             static ax25_t x; ax25_reset(&x); int k = 0;

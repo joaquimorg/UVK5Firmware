@@ -124,6 +124,57 @@ static void call(char *p, const uint8_t *a)
     if (ssid) { *p++ = '-'; s_int(p, ssid); }
 }
 
+// --- sending -----------------------------------------------------------------------------
+
+static uint8_t *addr(uint8_t *f, const char *s, bool last)
+{
+    int i = 0, ssid = 0;
+    for (; i < 6 && *s && *s != '-'; i++) *f++ = *s++ << 1;
+    for (; i < 6; i++) *f++ = ' ' << 1;
+    while (*s && *s != '-') s++;
+    if (*s) while (*++s) ssid = ssid * 10 + *s - '0';
+    *f++ = 0x60 | (ssid & 15) << 1 | last;
+    return f;
+}
+
+uint16_t ax25_build(uint8_t *f, const char *from, const char *info)
+{
+    uint8_t *p = addr(f, "APZUVK", false);           // APZ: experimental software
+    p = addr(p, from, false);
+    p = addr(p, "WIDE1-1", false);
+    p = addr(p, "WIDE2-1", true);
+    *p++ = 0x03;
+    *p++ = 0xF0;
+    for (int i = 0; i < 80 && info[i]; i++) *p++ = info[i];
+    uint16_t c = 0xFFFF;
+    for (const uint8_t *q = f; q < p; q++) { c ^= *q; for (int i = 0; i < 8; i++) c = c & 1 ? c >> 1 ^ 0x8408 : c >> 1; }
+    c = ~c;
+    *p++ = c;
+    *p++ = c >> 8;
+    return p - f;
+}
+
+int ax25_next(ax25_tx_t *t)
+{
+    enum { HEAD = 45, TAIL = 3 };                    // 300 ms for the receivers to wake up
+    bool one;
+    if (t->stage != 1) {
+        if (t->stage > 2) return -1;
+        one = 0x7E >> t->bit & 1;
+        if (++t->bit == 8) {
+            t->bit = 0;
+            if (++t->flags >= (t->stage ? TAIL : HEAD)) { t->flags = t->ones = 0; t->stage++; }
+        }
+    } else if (t->ones == 5) { one = false; t->ones = 0; if (t->i >= t->n) t->stage++; }
+    else {
+        one = t->f[t->i] >> t->bit & 1;
+        t->ones = one ? t->ones + 1 : 0;
+        if (++t->bit == 8) { t->bit = 0; if (++t->i >= t->n && t->ones != 5) t->stage++; }
+    }
+    if (!one) t->level ^= 1;
+    return t->level;
+}
+
 // --- places --------------------------------------------------------------------------------
 
 enum { DEG = 60000 };
@@ -142,6 +193,26 @@ bool place_locator(place_t *p, const char *s)
     }
     p->lon += step[n - 1].lon / 2; p->lat += step[n - 1].lat / 2;       // its middle
     return true;
+}
+
+static char *angle(char *p, int32_t v, uint8_t digits, const char *signs)
+{
+    const uint32_t a = v < 0 ? -v : v;
+    p = s_pad(p, a / DEG, digits);
+    p = s_pad(p, a % DEG / 1000, 2);
+    *p++ = '.';
+    p = s_pad(p, a % 1000 / 10, 2);
+    *p++ = signs[v < 0];
+    return p;
+}
+char *place_aprs(char *p, const place_t *a, char symbol)
+{
+    p = angle(p, a->lat, 2, "NS");
+    *p++ = '/';
+    p = angle(p, a->lon, 3, "EW");
+    *p++ = symbol;
+    *p = 0;
+    return p;
 }
 
 static uint32_t root(uint64_t v)

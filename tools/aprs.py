@@ -5,6 +5,8 @@
   listen               prints and logs (aprs.log) every packet the radio decodes on its APRS screen
   compare [ROUNDS]     receiver settings against each other, in turns, while another radio sends packets that
                        arrive weakly; its APRS screen must be open. Nothing is kept in the radio
+  hear SECONDS         records from the microphone, next to a radio that receives the packets, and decodes
+  hear FILE.wav        the same from a recording
   wav FILE CALL [TEXT] writes AFSK 1200 audio of an APRS status packet, to play into another radio"""
 import argparse, math, struct, sys, time, wave
 from k5link import Link
@@ -74,6 +76,35 @@ def listen(port):
         p = l.recv(0x0621, .5)
         if p: s = "%s %4d dBm %s%s" % (time.strftime("%d/%m/%Y %H:%M:%S"), -(p[4] & 127), " ~"[p[4] >> 7], text(p[5:])); print(s, flush=True); open("aprs.log", "a", encoding="utf8").write(s + "\n")
 
+def decode(x, rate):
+    """Frames in audio samples. Two tone filters, then the bit clock is recovered from the changes."""
+    n = round(rate / 1200); best = {}
+    def power(hz):
+        c = [v * math.cos(2 * math.pi * hz * i / rate) for i, v in enumerate(x)]; s = [v * math.sin(2 * math.pi * hz * i / rate) for i, v in enumerate(x)]; a = b = 0.0; o = []
+        for i in range(len(x)):
+            a += c[i] - (c[i - n] if i >= n else 0); b += s[i] - (s[i - n] if i >= n else 0); o.append(math.hypot(a, b))
+        return o
+    lo, hi = power(1200), power(2200)
+    for twist in (1, .8, 1.25, .65, 1.5, 2, .5, 4, .25):                                                     # one tone may arrive stronger
+        lv = [int(p > q * twist) for p, q in zip(lo, hi)]; phase, bits = 0.0, []
+        for i in range(1, len(lv)):
+            phase += 1200 / rate
+            if lv[i] != lv[i - 1]: phase += (0.5 - phase % 1) * .3 if phase % 1 else 0
+            if phase >= 1: phase -= 1; bits.append(lv[i])
+        for f in frames(bits)[0]: best[f] = best.get(f, 0) + 1
+    return list(best)
+def hear(seconds, path=None):
+    """Records from the default microphone (Windows) and decodes; or decodes a WAV file."""
+    if path is None:
+        import ctypes, os, tempfile
+        path = os.path.join(tempfile.mkdtemp(), "a.wav"); mci = lambda s: ctypes.windll.winmm.mciSendStringW(s, None, 0, None)
+        mci("open new type waveaudio alias rec"); mci("set rec bitspersample 16 channels 1 samplespersec 24000 bytespersec 48000 alignment 2")
+        if mci("record rec"): sys.exit("cannot record from the microphone")
+        time.sleep(seconds); mci("stop rec"); mci('save rec "%s"' % path); mci("close rec")
+    with wave.open(path) as w: k, rate = w.getnchannels(), w.getframerate(); assert w.getsampwidth() == 2, "16 bit WAV, please"; x = struct.unpack("<%dh" % (w.getnframes() * k), w.readframes(w.getnframes()))[::k]
+    print("%.1f s, peak %d of 32767" % (len(x) / rate, max(map(abs, x), default=0)))
+    for f in decode(x, rate): print("  ", text(f))
+
 # REG_43 is the receive filter (<14:12> width, <11:9> width on weak signals, <5:4> 2 = 25 kHz, 0 = 12.5 kHz),
 # REG_58 <9:8> the modem's gain, REG_2B the audio filters after the discriminator, REG_7E <15> a fixed gain.
 SETTINGS = {
@@ -120,7 +151,8 @@ def wav(path, call, msg, rate=48000, packets=4):
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("--port", default="COM3"); a.add_argument("cmd", choices="listen compare wav".split()); a.add_argument("args", nargs="*"); o = a.parse_args()
+    a.add_argument("--port", default="COM3"); a.add_argument("cmd", choices="listen compare hear wav".split()); a.add_argument("args", nargs="*"); o = a.parse_args()
     if o.cmd == "listen": listen(o.port)
+    elif o.cmd == "hear": hear(float(o.args[0]) if not o.args[0].endswith(".wav") else 0, o.args[0] if o.args[0].endswith(".wav") else None)
     elif o.cmd == "compare": compare(o.port, int(o.args[0]) if o.args else 4)
     else: wav(o.args[0], o.args[1], " ".join(o.args[2:]) or "UVKx-FW reception test")

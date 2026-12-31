@@ -24,6 +24,12 @@ bool ax25_bit(ax25_t *a, bool level);  // true: buf[0..n) holds a good frame, va
 // About one in a hundred of these is still wrong, so say so. Takes up to half a second on the radio.
 bool ax25_repair(ax25_t *a);
 
+// Sending: a frame from its parts, then its line levels one by one, flags, stuffing and all.
+uint16_t ax25_build(uint8_t *f, const char *from, const char *info);      // info up to 80 characters; returns the length with FCS
+enum { AX25_BUILT = 30 + 80 + 2 };
+typedef struct { const uint8_t *f; uint16_t n, i; uint8_t flags, bit, ones, level, stage; } ax25_tx_t;
+int ax25_next(ax25_tx_t *t);                                              // 0 or 1, -1 at the end
+
 // Positions are in thousandths of a minute, north and east positive.
 typedef struct { int32_t lat, lon; } place_t;
 enum { REP_NAME = 9, REP_TEXT = 90 };
@@ -39,5 +45,6 @@ typedef struct {
 bool aprs_parse(report_t *r, const uint8_t *frame, uint16_t n);     // false when it is not an APRS frame
 
 bool     place_locator(place_t *p, const char *s);                  // Maidenhead, 4 to 8 characters
+char    *place_aprs(char *p, const place_t *a, char symbol);          // DDMM.hhN/DDDMM.hhW$
 uint32_t place_distance(const place_t *a, const place_t *b, uint16_t *bearing);    // metres; good for a few hundred km
 #endif

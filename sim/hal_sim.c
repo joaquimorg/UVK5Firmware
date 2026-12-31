@@ -46,6 +46,10 @@ static uint64_t alive_at;
 static void alive(void) { alive_at = now_us; }
 static void watchdog(void) { if (now_us - alive_at > 5000000) { printf("WATCHDOG\n"); fflush(stdout); exit(3); } }
 void hal_delay_ms(uint32_t ms) { alive(); now_us += ms * 1000ull; }
+static char txline[4096]; static int txline_n;           // levels sent as AFSK
+static void afsk_bit(void);
+void hal_bits_start(void) { txline_n = 0; }
+void hal_bit_wait(void) { alive(); afsk_bit(); now_us += 833; }
 void hal_delay_us(uint32_t us) { now_us += us; }
 void hal_idle(void) { alive(); now_us = (now_us / 10000 + 1) * 10000; }
 void hal_reset(void) { printf("RESET\n"); }
@@ -159,10 +163,16 @@ void bk_write(uint8_t r, uint16_t v)
     if (r == 0x30) tone_path = (v == 0x0302 || v == 0xC3FA) && reg[0x70] & 0x8000;
     if (r == 0x70 && !(v & 0x8000)) tone_path = false;
     if (r == 0x50 && !(v & 0x8000) && tone_path && (reg[0x36] >> 8 || spk)) printf("TONE %d gain %d %s\n", (int)(reg[0x71] / 10.32444 + .5), reg[0x70] >> 8 & 127, reg[0x36] >> 8 ? "air" : "speaker");
+    if (r == 0x50 && v & 0x8000 && txline_n) { txline[txline_n] = 0; txline_n = 0; printf("AFSK %s @%u\n", txline, freq); }
     if (r == 0x36 && v >> 8) {                                       // amplifier biased: a real transmission
         printf("PA bias=%d f=%u\n", v >> 8, freq);
         if (!radio_tx_allowed(freq)) { tx_illegal++; printf("ILLEGAL TX\n"); }
     }
+}
+static void afsk_bit(void)
+{
+    const int hz = reg[0x71] / 10.32444 + .5; const bool on = reg[0x36] >> 8 && reg[0x30] == 0xC3FA && !(reg[0x50] & 0x8000) && reg[0x70] & 0x8000;
+    if (txline_n < 4095) txline[txline_n++] = !on ? '-' : abs(hz - 1200) < 3 ? '1' : abs(hz - 2200) < 3 ? '0' : '?';
 }
 void hal_ee_read(uint16_t a, void *b, uint8_t n) { now_us += n * 30 + 100; memcpy(b, ee + (a & 8191), n); }
 void hal_ee_write8(uint16_t a, const void *b)

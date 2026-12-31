@@ -17,6 +17,8 @@ uint32_t hal_ms(void);                 // 10 ms resolution
 static inline uint32_t hal_stamp(void) { const uint32_t t = hal_ms(); return t ? t : (uint32_t)-1; }  // never 0, which means "not set"
 void     hal_delay_ms(uint32_t ms);
 void     hal_delay_us(uint32_t us);
+void     hal_bits_start(void);         // paces 1200 bit/s, exactly: each wait ends one bit after the last one did
+void     hal_bit_wait(void);
 void     hal_idle(void);               // sleep until something may have happened
 void     hal_reset(void);
 void     hal_crash(void);              // tests the recovery from a fault

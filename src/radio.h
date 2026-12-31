@@ -26,6 +26,7 @@ uint8_t radio_band(uint32_t f);
 uint32_t radio_tx_freq(const vfo_t *v);
 uint32_t radio_rx_freq(const vfo_t *v);
 bool radio_tx_allowed(uint32_t f);
+uint8_t radio_tx_afsk(const vfo_t *v, int (*next)(void));     // a packet in 1200/2200 Hz tones, levels from next() until it gives -1
 uint8_t radio_tx_start(void);      // on the selected VFO, returns TXE_xxx
 uint8_t radio_tx_start_on(uint8_t which);
 void radio_tx_stop(void);

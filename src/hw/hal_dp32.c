@@ -114,6 +114,28 @@ void hal_delay_us(uint32_t us)
     for (; us > 300; us -= 300) { uart_pump(); SYSTICK_DelayUs(300); }   // keeps the mirror flowing during sweeps
     SYSTICK_DelayUs(us);
 }
+static uint32_t bit_prev, bit_len;
+static int32_t  bit_left;
+void hal_bits_start(void)
+{
+    const uint32_t d = SYSCON_RC_FREQ_DELTA;
+    const uint32_t x = (d & SYSCON_RC_FREQ_DELTA_RCHF_DELTA_MASK) >> SYSCON_RC_FREQ_DELTA_RCHF_DELTA_SHIFT;
+    bit_len = (d & SYSCON_RC_FREQ_DELTA_RCHF_SIG_MASK ? 48000000u + x : 48000000u - x) * 5 / 5966;
+    // 1193.2 for 1200: the clock runs 0.57 % faster than its trim value says. The serial port needs the same
+    // correction, and a packet recorded off the air was fast by just that.
+    bit_left = 0;
+    bit_prev = SysTick->VAL;
+}
+void hal_bit_wait(void)
+{
+    const uint32_t period = SysTick->LOAD + 1;
+    alive();
+    for (bit_left += bit_len; bit_left > 0;) {
+        const uint32_t now = SysTick->VAL;
+        bit_left -= bit_prev >= now ? bit_prev - now : bit_prev + period - now;
+        bit_prev = now;
+    }
+}
 void hal_delay_ms(uint32_t ms) { alive(); while (ms--) { uart_pump(); SYSTICK_DelayUs(1000); } }
 void hal_idle(void) { alive(); if (tx_r != tx_w) uart_pump(); else __WFI(); }
 void hal_reset(void) { hal_panic(); }       // the transmitter off first, and never into the boot loader

@@ -79,7 +79,7 @@ static void draw_input(input_t *in, int y)
 // --- text editor ----------------------------------------------------------------------
 
 static input_t ed;
-static char ed_buf[16], *ed_dst;
+static char ed_buf[40], *ed_dst;
 static const char *ed_title;
 static void (*ed_done)(void);
 

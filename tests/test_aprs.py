@@ -106,6 +106,58 @@ def test_never_transmits_and_ignores_noise():
     L = run(PC + OPEN + s + "wait 20000\nptt 1\nwait 300\nstate\nptt 0\nwait 200\nstate\n"); assert texts(L) == [] and last(L)["scr"] == 0 and not any(l.startswith("PA") for l in L)
 def test_leaving_gives_the_radio_back():
     s = states(run(OPEN + on_air(bits(F)) + "tap EXIT\nwait 300\nsig 145.5 -80\nwait 200\nstate\n" + "fsk %s\nwait 1500\nstate\n" % frame(b"HI", b"X1").hex())); assert s[0]["spk"] == "1" and s[1]["unread"] == "1", s
+def sent(L):
+    """What went out on the air: (frequency, text), after checking the frame bit by bit."""
+    out = []
+    for l in L:
+        if not l.startswith("AFSK"): continue
+        _, b, f = l.split(); assert set(b) <= {"0", "1"}, b; good, flags, bad = aprs.frames([int(c) for c in b]); assert len(good) == 1 and not bad and flags >= 40, (flags, bad)
+        out.append((int(f[1:]), aprs.text(good[0])))
+    return out
+def with_home(call=b"CT1AAA", loc=b"IM58KR\0\0"):
+    e = bytearray(EE); e[0x1C28:0x1C30] = loc; e[0xEB0:0xEC0] = call.ljust(16, b"\0"); p = os.path.join(TMP, "tx.bin"); open(p, "wb").write(e); return p
+def test_position_is_sent_when_asked():
+    L = run(OPEN + "wait 60000\n", with_home()); assert sent(L) == []
+    L = run(OPEN + "shot aprs_wait\nlong MENU\nwait 3000\nstate\n" + on_air(bits(F)) + "shot aprs_after\n", with_home()); assert sent(L) == [(14480000, "CT1AAA-7>APZUVK,WIDE1-1,WIDE2-1:=3843.75N/00907.50W[UVKx-FW")], sent(L)
+    s = last(L); assert s["scr"] == 11 and s["pa"] == 0 and s["illegal"] == 0
+    r = parse("CT1AAA-7", "=3843.75N/00907.50W[UVKx-FW"); assert near(r["lat"], 38.72917) and near(r["lon"], -9.125)
+    assert sent(run(OPEN + "long MENU\nwait 3000\n", with_home(b"CT1AAA-", b"\xff" * 8))) == [] and sent(run(OPEN + "long MENU\nwait 3000\n", with_home(loc=b"\xff" * 8))) == []      # no locator
+    for call in (b"NOCALL", b"123456", b"CT1", b"\xff", b"PMR123", b"PMR-3", b"CT1AAA1", b"CT1A--7", b"CT1AA-0", b"CT1A-16"): assert sent(run(OPEN + "long MENU\nwait 3000\n", with_home(call))) == [], call
+def test_aprs_has_its_own_callsign():
+    out = os.path.join(TMP, "call.bin"); one = lambda *k: "".join("tap %s\nwait 1100\n" % x for x in k)
+    keys = one("2").replace("tap 2\n", "tap 2\ntap 2\ntap 2\n") + one("8") + "long 2\n" + one("2", "3")                   # CT2AD
+    L = run(OPEN + "long MENU\nwait 300\nshot aprs_call\n" + keys + "tap MENU\nwait 300\nstate\nshot aprs_ready\nlong MENU\nwait 3000\nsave %s\n" % sim.wslpath(out), with_home(b"PMR123")); b = open(out, "rb").read()
+    assert [t[:18] for f, t in sent(L)] == ["CT2AD-7>APZUVK,WID"] and b[0x1C50:0x1C60] == b"CT2AD".ljust(16, b"\0") and b[0xEB0:0xEB6] == b"PMR123" and b[0x1C60:0x1D00] == EE[0x1C60:0x1D00], (sent(L), b[0x1C50:0x1C60])
+    assert [t[:7] for f, t in sent(run(OPEN + "long MENU\nwait 3000\n", out))] == ["CT2AD-7"]                                          # after switching off and on
+    for call in (b"W1AW", b"G0ABC-10", b"4X1AB", b"CT1AAA-15", b"M0A-1", b"9A1BCD"): e = bytearray(open(out, "rb").read()); e[0x1C50:0x1C60] = call.ljust(16, b"\0"); p = os.path.join(TMP, "c2.bin"); open(p, "wb").write(e); w = call.decode() + ("" if b"-" in call else "-7"); assert [t.split(">")[0] for f, t in sent(run(OPEN + "long MENU\nwait 3000\n", p))] == ([w] if len(call.split(b"-")[0]) > 3 else []), call
+def test_receives_again_after_sending():
+    assert len(texts(run(PC + OPEN + "long MENU\nwait 2500\nuart %s\n" % HELLO + on_air(bits(F)), with_home()))) == 1
+def test_position_waits_for_a_free_channel():
+    L = run(OPEN + "sig 144.8 -80\nwait 300\nlong MENU\nwait 5000\nstate\nnosig\nwait 4000\nstate\n", with_home()); k = [l[:4] for l in L if l.startswith(("STATE", "AFSK"))]; assert k == ["STAT", "AFSK", "STAT"], k
+    assert sent(run(OPEN + "sig 144.8 -80\nwait 300\nlong MENU\nwait 60000\nnosig\nwait 9000\n", with_home())) == []                                        # gives up
+def test_no_aprs_outside_the_band_plan():
+    out = os.path.join(TMP, "plan.bin"); e = bytearray(open(with_home(), "rb").read()); p = os.path.join(TMP, "plan0.bin"); open(p, "wb").write(e)
+    L = run(typ("446100") + "tap MENU\nwait 300\n" + OPEN + "tap *\nwait 200\nlong MENU\nwait 3000\nstate\n", p); assert sent(L) == [] and last(L)["illegal"] == 0 and not any(l.startswith("PA") for l in L)
+WRITE = on_air(bits(F)) + "tap 9\ntap 4\ntap 4\nwait 1100\ntap 4\ntap 4\ntap 4\nwait 1100\nshot aprs_write\ntap MENU\n"                                     # HI
+ACK = lambda t, src="CT1AAA-9", to="CT1AAA-7": bits(aprs.ui(src, ":%-9s:%s" % (to, t)))
+def test_message_is_repeated_until_acknowledged():
+    L = run(OPEN + WRITE + "wait 60000\nshot aprs_noanswer\n", with_home()); assert sent(L) == [(14480000, "CT1AAA-7>APZUVK,WIDE1-1,WIDE2-1::CT1AAA-9 :HI{01")] * 3, sent(L)
+    L = run(OPEN + WRITE + "wait 3000\n" + on_air(ACK("ack01")) + "shot aprs_acked\nwait 60000\n", with_home()); assert len(sent(L)) == 1
+    L = run(OPEN + WRITE + "wait 3000\n" + on_air(ACK("ack77")) + "wait 60000\n", with_home()); assert len(sent(L)) == 3                                         # somebody else's
+def test_messages_for_me_are_acknowledged():
+    L = run(OPEN + on_air(ACK("Hello there{4B", "CT2BBB-1")) + "wait 3000\nshot aprs_msg\n", with_home()); assert sent(L) == [(14480000, "CT1AAA-7>APZUVK,WIDE1-1,WIDE2-1::CT2BBB-1 :ack4B")], sent(L)
+    for x in (ACK("no number", "CT2BBB-1"), ACK("ack01", "CT2BBB-1"), ACK("other{1", "CT2BBB-1", "CT1AAA-5"), ACK("other{1", "CT2BBB-1", "CT1AAAA")): assert sent(run(OPEN + on_air(x) + "wait 9000\n", with_home())) == []
+    assert sent(run(typ("7323") + "tap MENU\ntap UP\ntap MENU\n" + "tap EXIT\n" * 5 + OPEN + on_air(ACK("Hello{1", "CT2BBB-1")) + "wait 5000\n", with_home())) == []         # Msg receipts off
+def test_own_packets_from_a_repeater_are_not_listed():
+    f = aprs.ui("CT1AAA-7", "=3843.75N/00907.50W[", path=("CQ0PRP-3*",)); a, b = [l.split()[2][:1024 * 2 // 8] for l in run(OPEN + "shot a\n" + on_air(bits(f)) + "wait 3000\nshot b\n", with_home()) if l.startswith("SHOT")]; assert a == b
+def test_every_length_and_content_is_framed_right():
+    r = random.Random(9); L = []
+    for i in range(300): t = "".join(chr(r.choice([r.randrange(32, 127), 126, 63])) for _ in range(r.randrange(0, 81))); L.append(t)
+    for t, o in zip(L, unit(["T CT1AAA-%d %s" % (i % 16, t) for i, t in enumerate(L)])): assert [f[f.index(b"\x03\xf0") + 2:].decode() for f in aprs.frames([int(c) for c in o])[0]] == [t], (t, o)
+def test_pc_decodes_recorded_audio():
+    r = random.Random(4); b = aprs.line_bits(F, head=30); x = [0] * 3000; ph = 0.0
+    for i in range(len(b) * 20): ph += 2 * math.pi * (1200.4 if b[i // 20] else 2199) / 24000; x.append(int((6000 if b[i // 20] else 3500) * math.sin(ph)) + r.randrange(-1500, 1500))
+    x += [0] * 3000; assert aprs.decode(x, 24000) == [F[:-2]]
 def test_audio_for_another_radio():
     p = os.path.join(TMP, "a.wav"); aprs.wav(p, "CT1AAA", "hello"); w = wave.open(p); x = struct.unpack("<%dh" % w.getnframes(), w.readframes(w.getnframes()))
     e = lambda i, f: abs(sum(x[i+k] * complex(math.cos(2 * math.pi * f * k / 48000), math.sin(2 * math.pi * f * k / 48000)) for k in range(40)))

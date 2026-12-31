@@ -381,20 +381,35 @@ uint8_t radio_tx_bias(uint32_t f, uint8_t pwr)
     return clampi(v, 0, 255);
 }
 
+static uint8_t tx_refused(const vfo_t *v)
+{
+    const uint32_t f = radio_tx_freq(v);
+    if (!radio_freq_ok(f) || !radio_tx_allowed(f)) return TXE_PLAN;
+    if (v->mod != MOD_FM) return TXE_MODE;
+    if (battery_critical()) return TXE_BATTERY;
+    return link_writing() ? TXE_PC : TXE_OK;
+}
+
+static void tx_key(const vfo_t *v);
+
 uint8_t radio_tx_start(void) { return radio_tx_start_on(cfg.cur); }
 
 uint8_t radio_tx_start_on(uint8_t which)
 {
     const vfo_t *v = &vfo[which];
-    const uint32_t f = radio_tx_freq(v);
-    if (radio_owned || !radio_freq_ok(f) || !radio_tx_allowed(f)) return TXE_PLAN;
-    if (v->mod != MOD_FM) return TXE_MODE;
-    if (battery_critical()) return TXE_BATTERY;
-    if (link_writing()) return TXE_PC;
+    const uint8_t no = radio_owned ? TXE_PLAN : tx_refused(v);
+    if (no) return no;
     if (v->busy && radio_state == RS_RX) return TXE_BUSY;
 
     txv = which;
     if (rxv != which || radio_state == RS_SLEEP) { rxv = which; rx_program(v); }
+    tx_key(v);
+    return TXE_OK;
+}
+
+static void tx_key(const vfo_t *v)
+{
+    const uint32_t f = radio_tx_freq(v);
     audio(v, false);
     hal_fm_mute(true);
     radio_monitor = false;
@@ -429,7 +444,6 @@ uint8_t radio_tx_start_on(uint8_t which)
     bk_gpio(G_RED, true);
     radio_state = RS_TX;
     radio_tx_since = hal_ms();
-    return TXE_OK;
 }
 
 // Notes, on the air while transmitting or on the speaker only. The chip needs its tone
@@ -473,6 +487,28 @@ void radio_notes_end(bool air)
     if (air) bk_write(0x30, 0xC1FE);
     bk_write(0x50, UNMUTE);
     if (!air) radio_retune();
+}
+
+// For a screen that has taken the radio; it has to tune again afterwards.
+uint8_t radio_tx_afsk(const vfo_t *v, int (*next)(void))
+{
+    const uint8_t no = !radio_owned || radio_state == RS_TX ? TXE_PLAN : tx_refused(v);
+    if (no) return no;
+    tx_key(v);
+    if (radio_notes_begin(true)) {
+        const uint16_t tone[2] = {tone_word(2200), tone_word(1200)};
+        int last = -1;
+        hal_bits_start();
+        for (int b; (b = next()) >= 0; last = b) {
+            if (b != last) bk_write(0x71, tone[b]);
+            if (last < 0) bk_write(0x50, UNMUTE);
+            hal_bit_wait();
+        }
+        radio_notes_end(true);
+    }
+    rx_program(v);                                        // switches the amplifier off
+    radio_state = RS_IDLE;
+    return TXE_OK;
 }
 
 // One tone on the speaker with everything adjustable, to tune the numbers above by ear from a PC.

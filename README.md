@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Version 1.1.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Version 1.2.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -86,12 +86,19 @@ BK4819 settle long before its own squelch output does. This is also what keeps d
 
 The radio decodes APRS by itself, without a PC or extra hardware: MENU, *APRS*. It listens on 144.800 MHz and shows who
 is there, how far and in which direction, the last text, and whether it came through a repeater. It understands plain,
-compressed and Mic-E positions, objects, messages and status texts. It only receives, and only while this screen is open.
+compressed and Mic-E positions, objects, messages and status texts. It works only while this screen is open.
 
 Up/Down select a station, MENU opens it, F sets your own position as a Maidenhead locator (4 to 8 characters, such as
-IM58KR), hold F to clear the list. `*` changes between 144.800 MHz and the frequency of the VFO, and Side 1 turns the
+IM58KR), hold F to clear the list, and 0 sets your amateur callsign for APRS, apart from the name used in Messages. `*` changes between 144.800 MHz and the frequency of the VFO, and Side 1 turns the
 sound on. A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of
 those is still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
+
+**Sending.** Hold MENU to send your position, once. 9 writes a message to the selected station: it goes out up to three
+times until the other side acknowledges it. A message for you is acknowledged by itself when *Msg receipts* is on, and
+nothing else is ever sent unasked. It waits for a free channel, stays inside your *TX bands*, uses the power of the
+selected VFO, and does nothing without a valid callsign (SSID 7 unless you give one). When a repeater passes your packet
+on, the radio says so. The position is the middle of your locator square and is public: other stations put it on the
+internet.
 
 > Tried on a single radio, and its sensitivity has not been measured. The antenna often picks up more noise indoors than
 > a distant station can overcome: the level shown while waiting should be near -115 dBm or lower.
