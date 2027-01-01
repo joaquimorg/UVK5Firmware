@@ -184,7 +184,8 @@ void hal_ee_write8(uint16_t a, const void *b)
 }
 void hal_lcd(const uint8_t f[8][128]) { (void)f; now_us += 3000; lcd_frames++; }
 uint8_t hal_key(void) { return key; }
-bool hal_ptt(void) { return ptt; }
+static bool pc_talks;                    // the PTT line is shared with the serial cable, whose data pulls it low for a moment
+bool hal_ptt(void) { return ptt || (pc_talks && now_us / 1000 % 9 < 2); }
 void hal_battery(uint16_t *v, uint16_t *i) { *v = bat; *i = 0; }
 void hal_backlight(uint8_t l) { light = l; }
 static bool     bk_audio;
@@ -227,6 +228,7 @@ int main(int argc, char **argv)
         else if (sscanf(line, "noise %lf %lf %lf", &nz_lo, &nz_hi, &nz_db) == 3) {}
         else if (sscanf(line, "voice %d", &c) == 1) { voice = c; run(20); }
         else if (sscanf(line, "bat %d", &c) == 1) bat = c;
+        else if (sscanf(line, "talk %d", &c) == 1) pc_talks = c;
         else if (!strcmp(line, "nosig")) sig_n = 0;
         else if (sscanf(line, "fsk %1000s", b) == 1) {
             memset(air, 0, sizeof(air)); unhex(b, air); air_n = 0; air_mhz = 0; air_at = now_us; run(420);

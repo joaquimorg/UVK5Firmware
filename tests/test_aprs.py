@@ -103,6 +103,10 @@ def test_locator_is_kept_and_checked():
 def test_never_transmits_and_ignores_noise():
     r = random.Random(1); s = "".join("sig 144.8 -80\nbits %s\nnosig\n" % bytes(r.randrange(256) for _ in range(1100)).hex() for _ in range(6))
     L = run(PC + OPEN + s + "wait 20000\nptt 1\nwait 300\nstate\nptt 0\nwait 200\nstate\n"); assert texts(L) == [] and last(L)["scr"] == 0 and not any(l.startswith("PA") for l in L)
+def test_data_on_the_cable_does_not_stop_a_packet():
+    L = run(PC + OPEN + "talk 1\n" + ("uart %s\nwait 100\n" % HELLO + on_air(bits(F))) * 5 + "talk 0\nstate\n"); assert len(texts(L)) == 5 and last(L)["scr"] == 11 and not any(l.startswith("PA") for l in L), len(texts(L))
+def test_ptt_still_stops_a_packet_and_leaves():
+    L = run(OPEN + "sig 144.8 -80\nptt 1\nbits %s\nstate\nptt 0\nwait 200\nstate\n" % aprs.pack_bits(aprs.line_bits(F) * 3).hex()); assert states(L)[-1]["scr"] == "0"
 def test_leaving_gives_the_radio_back():
     s = states(run(OPEN + on_air(bits(F)) + "tap EXIT\nwait 300\nsig 145.5 -80\nwait 200\nstate\n" + "fsk %s\nwait 1500\nstate\n" % frame(b"HI", b"X1").hex())); assert s[0]["spk"] == "1" and s[1]["unread"] == "1", s
 def sent(L):

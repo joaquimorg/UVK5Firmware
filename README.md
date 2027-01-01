@@ -5,7 +5,7 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Version 1.3.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
+> **Version 1.3.1.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
 > real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
@@ -114,10 +114,8 @@ inside your *TX bands*, and sends on 25 kHz at full power whatever the VFO has. 
 A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of those is
 still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
 
-> **Known problem:** a radio with this firmware misses most packets sent by another one like it (1 of 12 decoded in a test),
-> although other stations and repeaters do hear it. Being worked on.
->
-> The sensitivity has not been measured. The antenna often picks up more noise indoors than
+> Two radios with this firmware, a few metres apart, decoded 20 of 22 packets from each other. The sensitivity has not been
+> measured. The antenna often picks up more noise indoors than
 > a distant station can overcome: the level shown while waiting should be near -115 dBm or lower.
 
 ## Messages

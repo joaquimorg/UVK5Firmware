@@ -269,7 +269,7 @@ static void took_frame(bool guessed)
 static void capture(uint16_t ev)
 {
     uint32_t alive = hal_ms(), word = alive;
-    uint8_t idle = 0;
+    uint8_t idle = 0, stop = 0;
     level = clampi(-radio_dbm(freq()), 0, 127);
     ax25_reset(&ax);
     for (uint16_t n = 0;;) {
@@ -283,7 +283,10 @@ static void capture(uint16_t ev)
         }
         if (radio_carrier()) alive = now;
         // The squelch only decides when nothing sensible arrives: the modem hears weaker signals than it does.
-        if (ev & 1u << 13 || n >= LEN || idle > 20 || (idle > 3 && now - alive > 60) || now - word > 150 || hal_key() == K_EXIT || hal_ptt()) break;
+        if (ev & 1u << 13 || n >= LEN || idle > 20 || (idle > 3 && now - alive > 60) || now - word > 150) break;
+        // The PTT line is shared with the serial cable: what a PC sends looks like short presses.
+        stop = hal_ptt() || hal_key() == K_EXIT ? stop + 1 : 0;
+        if (stop > 40) break;
         hal_delay_ms(1);
         ev = 0;
         if (bk_read(0x0C) & 1) { bk_write(0x02, 0); ev = bk_read(0x02); }
