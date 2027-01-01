@@ -5,8 +5,8 @@ New firmware for the Quansheng UV-K5 / K6 / 5R Plus (DP32G030). A radio that rem
 This is not another fork of the egzumer / F4HWN line: the application, the interface and the radio state machine were
 written from scratch. The low-level drivers and the BK4819 register recipes come from earlier open work, see [NOTICE](NOTICE).
 
-> **Version 1.3.1.** Reception, voice transmission and message exchange with a UV-KX V1.0 are verified on
-> real radios, so far on a single UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
+> **Version 1.3.1.** Reception, voice transmission, APRS and message exchange with a UV-KX V1.0 are verified on
+> real radios, so far on two UV-K5 (bootloader 2.00.06). It is not for the UV-K5 V3 or UV-K1, which use another chip.
 > Back up your EEPROM before anything else: `python tools/k5link.py backup backups/eeprom.bin`
 
 ## Main screen
@@ -107,16 +107,17 @@ the options first. The callsign is apart from the name used in Messages.
 
 A message goes out up to three times until the other side acknowledges it, and the top line says how far it got. One for
 you opens by itself, sounds if *Alert sound* is on, and is acknowledged if *Msg receipts* is on; the last three are kept
-until the radio is switched off. Nothing else is ever sent unasked. The radio waits for a free channel, stays
-inside your *TX bands*, and sends on 25 kHz at full power whatever the VFO has. When a repeater passes your packet on, it says which one.
-**Your position is public:** it is the middle of your locator square, and other stations put it on the internet.
+until the radio is switched off. Nothing else is ever sent unasked.
+
+The radio waits for a free channel, stays inside your *TX bands*, and sends on 25 kHz at full power whatever the VFO has.
+When a repeater passes your packet on, it says which one. You need an amateur licence to transmit APRS. **Your position is public:** it is the middle of your locator square, and other stations put it on the internet.
 
 A packet with one wrong bit is put right when possible and marked with `~`, because about one in a hundred of those is
 still wrong. `python tools/aprs.py listen` prints and logs the packets on a PC.
 
 > Two radios with this firmware, a few metres apart, decoded 20 of 22 packets from each other. The sensitivity has not been
-> measured. The antenna often picks up more noise indoors than
-> a distant station can overcome: the level shown while waiting should be near -115 dBm or lower.
+> measured. Indoors the antenna often picks up more noise than a distant station can overcome: the level shown while
+> waiting should be near -115 dBm or lower.
 
 ## Messages
 
@@ -177,11 +178,22 @@ starts again only after a silence. While VOX is on the radio does not go into po
 - If the firmware ever crashes, or hangs for five seconds, it switches the transmitter off and restarts.
 - A battery at 5 % is announced on the screen, with a sound if *Alert sound* is on.
 - Saving a frequency always takes a free channel, whose number is shown. It never replaces one.
-- Message receipts are sent automatically inside those bands. Turn them off with *Msg receipts*.
+- Message receipts, in Messages and in APRS, are sent automatically inside those bands. Turn them off with *Msg receipts*.
 - Calibration data (0x1E00 and up) is never written, not even from a PC, without an explicit unlock command.
 - Its own settings live only in 0x1C00-0x1CFF. Channels and names keep the usual format, and another firmware finds its
   settings untouched.
 - Use it at your own risk.
+
+## Known limits
+
+- APRS and its list live only while its screen is open, and power save does not work there. There is no GPS and no
+  periodic beacon.
+- Messages (not APRS) on a channel with a receive tone have not been tested, and may be lost.
+- Transmitting at full power next to the PC can hang some USB programming cables. Unplug the cable and plug it in again;
+  the radio is not affected.
+- The program memory is 98 % full.
+
+What changed in each version is in the [change log](CHANGELOG.md).
 
 ## Install
 
@@ -196,7 +208,7 @@ To go back, program your previous firmware the same way. Channels and settings a
 
     make                                             # build/uvkx-fw.bin and build/uvkx-fw.packed.bin
     python tests/test_app.py                         # the real application on a virtual radio
-    python tests/test_aprs.py                        # the APRS decoder and receiver
+    python tests/test_aprs.py                        # APRS, receiving and sending
     python tests/test_flash.py                       # the programmer
     python tests/margin.py                           # how much warning a message needs, per mode
     python tools/screens.py                          # draws the pictures on this page
@@ -204,6 +216,7 @@ To go back, program your previous firmware the same way. Channels and settings a
     python tools/k5link.py backup backups/eeprom.bin
     python tools/k5link.py flash build/uvkx-fw.bin   # then switch the radio on with PTT held
     python tools/k5link.py shot screen.png           # picture of the radio's display
+    python tools/aprs.py listen                      # packets the radio decodes, with its APRS screen open
 
 The port is COM3 unless you add `--port`. Building needs arm-none-eabi-gcc 13, make and Python 3 with pyserial and Pillow.
 The simulator needs gcc 13 or newer, on Windows through WSL (Ubuntu). The display mirror and remote control of
@@ -214,14 +227,18 @@ The simulator needs gcc 13 or newer, on Windows through WSL (Ubuntu). The displa
 - `src/` portable application, talks to the hardware only through `hal.h`
 - `src/hw/` DP32G030 layer
 - `sim/` virtual radio
-- `tools/` programmer, simulator runner, fonts and pictures
+- `tools/` programmer, simulator runner, APRS on the PC, fonts and pictures
 - `tests/`
+- `firmware/` copy of the current release for the web tools, kept by a workflow
+
+[Notes for developers](docs/DEVELOPING.md) has the memory map, the serial commands, how to make a release, and what was
+measured about the radio that no data sheet says.
 
 The name, version and copyright are defined in `src/version.h`.
 
 ## Not included
 
-DTMF, scrambling, voice prompts and alarms. The interface is in English only for now.
+DTMF, scrambling, voice prompts and alarms. The interface is in English only.
 
 ## Licence
 
